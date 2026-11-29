@@ -54,8 +54,8 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
   const [kingTarget, setKingTarget] = useState<Element | null>(null);
   useEffect(() => {
     if (event.reaction !== 'riverKing') return;
-    // Keep the celebration inside the player's name/avatar panel. It can never
-    // cover the revealed cards, community board or action controls.
+    // Anchor the celebration to the winning player's panel without affecting layout.
+    // The artwork can extend beyond the panel during its brief animation.
     setKingTarget(overlay.current?.closest('.table-stage')?.querySelector(`[data-seat-index="${event.to.seat}"] .seat-info`) || null);
   }, [event.reaction, event.to.seat]);
   useEffect(() => {
