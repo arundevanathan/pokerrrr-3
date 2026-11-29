@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newRoom, command, finish, startHand, view } from '../lib/poker.mjs';
-import { actionLogCsv, handDataCsv } from '../lib/hand-history-export.mjs';
+import { actionLogCsv, handDataCsv, adminHandDataCsv } from '../lib/hand-history-export.mjs';
 
 const host = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const card = text => 'cdhs'.indexOf(text[1]) * 13 + '23456789TJQKA'.indexOf(text[0]);
@@ -140,4 +140,16 @@ test('a nonparticipant sees every audited hand with public cards only', () => {
   assert.match(handDataCsv(games, host), /Ac Kd/);
   assert.doesNotMatch(handDataCsv(games, host), /Qs Jh/);
   assert.match(handDataCsv(games, 'folder'), /Qs Jh/);
+});
+
+ test('admin export includes folded cards for every variant without changing public CSV', () => {
+  for (const [game, count] of [['NLH', 2], ['PLO4', 4], ['PLO5', 5]]) {
+    const holeCards = ['Qs', 'Jh', 'Tc', '9d', '8s'].slice(0, count);
+    const games = [{ code: 'ABC234', hands: [{ number: 1, game, completedAt: Date.UTC(2026, 10, 20), audit: { dealerSeat: 0, players: [{ playerId: 'folder', name: 'Folder', seat: 0, holeCards: holeCards.map(card) }], actions: [{ playerId: 'folder', type: 'fold', street: 'preflop' }] } }] }];
+    const admin = adminHandDataCsv(games, host);
+    assert.ok(admin.includes('All Hole Cards'));
+    assert.ok(admin.includes('Folder: ' + holeCards.join(' ')));
+    assert.ok(!handDataCsv(games, host).includes(holeCards.join(' ')));
+    assert.ok(!handDataCsv(games, host).includes('All Hole Cards'));
+  }
 });
