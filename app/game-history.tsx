@@ -26,9 +26,10 @@ async function read(path: string, signal: AbortSignal) {
   return body;
 }
 export function GameHistory({
-  refreshKey
+  refreshKey, canAdminExport = false
 }: {
   refreshKey: string;
+  canAdminExport?: boolean;
 }) {
   const [games, setGames] = useState<any[]>([]),
     [cursor, setCursor] = useState<string | null>(null),
@@ -37,6 +38,7 @@ export function GameHistory({
   const [demo, setDemo] = useState(false),
     [demoAvailable, setDemoAvailable] = useState(false),
     [open, setOpen] = useState(false);
+  const [adminExport, setAdminExport] = useState(false);
   const [viewerKey, setViewerKey] = useState<string | null>(null),
     [selected, setSelected] = useState<any>(null),
     [exportOpen, setExportOpen] = useState(false),
@@ -160,7 +162,7 @@ export function GameHistory({
     setExporting(true);
     try {
       const selection = exportMode === 'games' ? { codes: exportGames } : { from: exportFrom, to: exportTo };
-      const response = await fetch('/api/hand-history', {
+      const response = await fetch(adminExport ? '/api/admin-hand-history' : '/api/hand-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(selection),
@@ -170,7 +172,7 @@ export function GameHistory({
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error || 'Could not export hand data');
       }
-      download(new File([await response.blob()], 'dunzo-club-hand-data.csv', { type: 'text/csv' }));
+      download(new File([await response.blob()], adminExport ? 'dunzo-club-admin-hand-data.csv' : 'dunzo-club-hand-data.csv', { type: 'text/csv' }));
     } catch (error: any) {
       setExportError(error.message || 'Could not export hand data');
     } finally {
@@ -184,9 +186,15 @@ export function GameHistory({
       <h2>Previous Games</h2>
       <div className="history-toolbar-actions">
         {!demo && <button className="secondary" onClick={() => {
+          setAdminExport(false);
           setExportError('');
           setExportOpen(true);
         }}>Export Data</button>}
+        {!demo && canAdminExport && <button className="secondary" onClick={() => {
+          setAdminExport(true);
+          setExportError('');
+          setExportOpen(true);
+        }}>Admin Export</button>}
         <button className="secondary" onClick={() => setOpen(true)}>Settle Up</button>
       </div>
     </div>
@@ -194,7 +202,7 @@ export function GameHistory({
     {exportOpen && <div className="modal-backdrop" onClick={() => { if (!exporting) setExportOpen(false); }}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="export-heading" onClick={e => e.stopPropagation()}>
         <button className="modal-close icon-button" aria-label="Close export" disabled={exporting} onClick={() => setExportOpen(false)}>×</button>
-        <h2 id="export-heading">Export Data</h2>
+        <h2 id="export-heading">{adminExport ? 'Admin Export' : 'Export Data'}</h2>
         <form onSubmit={exportHands}>
           <fieldset className="hand-export-options" disabled={exporting}>
             <legend>Choose how to select games</legend>
@@ -222,7 +230,7 @@ export function GameHistory({
             </div>
             <p className="settlement-note">Includes games completed on these dates in India time.</p>
           </>}
-          <p className="settlement-note">Includes all selected games. Your own hole cards appear only in hands you played; other cards appear only if publicly shown at showdown or voluntarily revealed.</p>
+          <p className="settlement-note">{adminExport ? 'Private admin data: includes all archived hole cards, including folded hands. Older records may have missing cards.' : 'Includes all selected games. Your own hole cards appear only in hands you played; other cards appear only if publicly shown at showdown or voluntarily revealed.'}</p>
           {exportError && <p className="error" role="alert">{exportError}</p>}
           <button className="primary full" disabled={exporting || (exportMode === 'games' ? !exportGames.length : !exportFrom || !exportTo)}>
             {exporting ? 'Preparing export…' : 'Download CSV'}
