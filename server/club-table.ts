@@ -8,7 +8,7 @@ import { SocialService } from './social-service.mjs';
 import { presenceView } from '../lib/presence.mjs';
 import { reactionsEnabled } from '../lib/reactions.mjs';
 import { view } from '../lib/poker.mjs';
-import { handDataCsv } from '../lib/hand-history-export.mjs';
+import { handDataCsv, adminHandDataCsv } from '../lib/hand-history-export.mjs';
 type Peer = {
   playerId: string;
   cookie: string;
@@ -120,19 +120,21 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           code: 'LOGIN_REQUIRED'
         }, 401);
         const token = player.id;
-        if (url.pathname === '/api/hand-history' && ['GET', 'POST'].includes(request.method)) {
+        const adminExport = url.pathname === '/api/admin-hand-history';
+        if (adminExport && player.name !== 'Dunzo') throw new TableError('Admin access required', 403);
+        if ((url.pathname === '/api/hand-history' || adminExport) && ['GET', 'POST'].includes(request.method)) {
           this.limit(`hand-history:${token}`, 20);
           const code = url.searchParams.get('code') || '';
           if (request.method === 'GET' && !/^[A-Z2-9]{6}$/.test(code)) throw new TableError('Choose a valid game', 400);
           const archives = request.method === 'POST'
             ? await this.service.handData(await this.body(request))
             : [await this.service.handHistory(code)];
-          const body = handDataCsv(archives, token);
+          const body = adminExport ? adminHandDataCsv(archives, token) : handDataCsv(archives, token);
           if (!body.includes('\r\n')) throw new TableError('No exportable hands in this selection', 404);
           return new Response(body, {
             headers: {
               'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition': 'attachment; filename="dunzo-club-hand-data.csv"',
+              'Content-Disposition': adminExport ? 'attachment; filename="dunzo-club-admin-hand-data.csv"' : 'attachment; filename="dunzo-club-hand-data.csv"',
               'Cache-Control': 'no-store, private',
               Vary: 'Cookie, Authorization'
             }
