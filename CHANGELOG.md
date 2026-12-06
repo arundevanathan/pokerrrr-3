@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.1.21 — 6 December 2026
+
+- Prevent the queued reload notice from covering the table toolbar.
+
+[Release notes](docs/releases/v2.1.21.md)
+
 ## v2.1.20 — 6 December 2026
 
 - Give Egg Splat a quicker hit and a wet, dripping finish.

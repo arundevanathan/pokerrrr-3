@@ -995,6 +995,11 @@ export default function Home() {
                 {enableReactions && <ChatButton social={social} readOnly={room.phase === 'closed'} />}
               </div>
             </div>
+            {(seated || room.phase === 'closed') && room.requests.some((q: any) => q.id === room.me) &&
+              <button type="button" className="pending-buyins" onClick={openReload}>
+                <Plus size={14} aria-hidden="true" />
+                <span>Your reload will be added automatically after this hand.</span>
+              </button>}
             {seated && (!live || voting) && <div className="hand-and-raise showdown-hand">
               {personalHand}
               <div aria-hidden="true" />
@@ -1010,7 +1015,6 @@ export default function Home() {
               </p>}
               {room.host && room.phase === 'lobby' && <button className="primary" disabled={controlsBusy || readyPlayers < 2} onClick={() => send('deal')}>Deal Hand</button>}
             </> : <>
-              {room.requests.some((q: any) => q.id === room.me) && <button className="pending-buyins" onClick={openReload}><Plus size={14} /> Your reload will be added automatically after this hand.</button>}
               {error && <div className="error" role="alert">
                 {error}
                 {transport.current?.hasPending() && <button type="button" onClick={retryLastAction}>Retry last action</button>}
