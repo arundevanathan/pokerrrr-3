@@ -39,7 +39,7 @@ function ChappalAnimation() {
 
 // Each reaction owns its art, animation and sound. The transport, targeting,
 // freshness rules and overlay lifecycle remain the same for future additions.
-const renderers: Record<string, { Icon: ComponentType; Animation: ComponentType; sound: PokerSound }> = {
+const renderers: Record<string, { Icon: ComponentType; Animation: ComponentType<{ impactTime?: number }>; sound: PokerSound }> = {
   chappal: { Icon: ChappalArt, Animation: ChappalAnimation, sound: 'chappal' },
   ...reactionRenderers
 };
@@ -58,6 +58,36 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
     // The artwork can extend beyond the panel during its brief animation.
     setKingTarget(overlay.current?.closest('.table-stage')?.querySelector(`[data-seat-index="${event.to.seat}"] .seat-info`) || null);
   }, [event.reaction, event.to.seat]);
+  useEffect(() => {
+    if (!['riverKingSplash', 'bluffer', 'eggSplat'].includes(event.reaction)) return;
+    const layer = overlay.current;
+    const stage = layer?.closest('.table-stage');
+    if (!layer || !stage) return;
+    const source = stage.querySelector(`[data-seat-index="${event.from.seat}"] .seat-info`);
+    const target = stage.querySelector(`[data-seat-index="${event.to.seat}"] .seat-info`);
+    if (!target) return;
+    const measure = () => {
+      const viewport = layer.getBoundingClientRect();
+      const seat = (element: Element) => {
+        const rect = element.getBoundingClientRect();
+        return [rect.left + rect.width / 2 - viewport.left, rect.top + rect.height / 2 - viewport.top];
+      };
+      const [tx, ty] = seat(target);
+      const [fx, fy] = source ? seat(source) : [viewport.width / 2, viewport.height * .9];
+      for (const [name, value] of Object.entries({
+        '--reaction-from-x': fx, '--reaction-from-y': fy, '--reaction-to-x': tx, '--reaction-to-y': ty,
+        '--reaction-arc-x': (fx + tx) / 2, '--reaction-arc-y': Math.max(22, (fy + ty) / 2 - 43)
+      })) layer.style.setProperty(name, `${value}px`);
+      layer.style.setProperty('--trident-angle', `${Math.atan2(ty - fy, tx - fx)}rad`);
+      layer.style.setProperty('--reaction-facing', fx <= tx ? '1' : '-1');
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(layer);
+    observer.observe(target);
+    if (source) observer.observe(source);
+    return () => observer.disconnect();
+  }, [event.reaction, event.from.seat, event.to.seat, room.players.length, room.phase, mySeat]);
   useEffect(() => {
     if (!definition?.jolt || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const target = overlay.current?.closest('.table-stage')?.querySelector(`[data-seat-index="${event.to.seat}"] .seat-info`);
@@ -80,6 +110,12 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
   const to = tableSeatPosition(room, event.to.seat, mySeat);
   const { Animation } = renderer;
   return <><div ref={overlay} className={`reaction-overlay reaction-${event.reaction}`} style={{
+    '--reaction-facing': from.x <= to.x ? 1 : -1,
+    '--reaction-arc-x': `clamp(var(--seat-edge-x), ${(from.x + to.x) / 2}%, calc(100% - var(--seat-edge-x)))`,
+    '--reaction-arc-y': `max(28px, calc(${seatTop((from.y + to.y) / 2)} - 44px))`,
+    '--directed-impact-at': `${delay + definition.impactAt}ms`,
+    '--directed-impact-life': `${definition.duration - definition.impactAt}ms`,
+    '--directed-flight-time': `${definition.impactAt}ms`,
     '--cheers-side': from.x <= to.x ? -1 : 1,
     '--strike-angle': `${Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI + 90}deg`,
     '--reaction-from-x': `clamp(var(--seat-edge-x), ${from.x}%, calc(100% - var(--seat-edge-x)))`,
@@ -88,13 +124,14 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
     '--reaction-to-y': seatTop(to.y),
     '--reaction-delay': `${delay}ms`, '--reaction-duration': `${definition.duration}ms`
   } as CSSProperties} aria-hidden="true">
-    {event.reaction !== 'riverKing' && <Animation />}
+    {event.reaction !== 'riverKing' && <Animation impactTime={event.startedAt + definition.impactAt} />}
   </div>{event.reaction === 'riverKing' && kingTarget && createPortal(<div className="river-king-avatar" style={{
     '--reaction-delay': `${delay}ms`, '--reaction-duration': `${definition.duration}ms`
   } as CSSProperties}><Animation /></div>, kingTarget)}</>;
 }
 
-export function TableReactions({ room, mySeat, reactions, audio }: {
+export function TableReactions({ room, mySeat, reactions, audio, forceSitOut }: {
+  forceSitOut?: (target: ReactionPlayer) => void;
   room: ReactionRoom; mySeat: number; reactions: ReturnType<typeof useReactions>; audio: PokerAudio | null;
 }) {
   useEffect(() => {
@@ -119,7 +156,7 @@ export function TableReactions({ room, mySeat, reactions, audio }: {
   return <>
     {target && pos && room.phase !== 'closed' && <div className={`reaction-picker ${pos.y > 60 ? 'above-seat' : 'below-seat'}`} data-reaction-picker role="dialog" aria-label={`Reactions for ${target.name}`} style={{
       left: `clamp(128px, ${pos.x}%, calc(100% - 128px))`,
-      top: `clamp(12px, calc(${seatTop(pos.y)} ${pos.y > 60 ? '- 210px' : '+ 38px'}), calc(100% - 190px))`
+      top: `clamp(12px, calc(${seatTop(pos.y)} ${pos.y > 60 ? '- 210px' : '+ 38px'}), calc(100% - ${forceSitOut ? 238 : 190}px))`
     }}>
       <div className="reaction-picker-heading"><span>Send to <b>{target.name}</b></span><button type="button" aria-label="Close reactions" onClick={() => reactions.setTarget(null)}>×</button></div>
       <div className="reaction-choices" aria-busy={reactions.sending}>{Object.values(REACTIONS).map(definition => {
@@ -129,9 +166,10 @@ export function TableReactions({ room, mySeat, reactions, audio }: {
           <renderer.Icon />
         </button>;
       })}</div>
+      {forceSitOut && <div className="reaction-picker-actions"><button type="button" className="reaction-force-button" onClick={() => { forceSitOut(target); reactions.setTarget(null); }}>Force Sit Out</button></div>}
       {reactions.error && <p role="status">{reactions.error}</p>}
     </div>}
-    {reactions.events.filter(event => event.code === room.code && room.phase !== 'closed' && room.players.some(p => !p.left && p.seat === event.to.seat && p.name === event.to.name)).map(event => <ReactionAnimation key={event.id} event={event} room={room} mySeat={mySeat} audio={audio} />)}
+    {reactions.events.filter(event => event.code === room.code && room.phase !== 'closed' && room.players.some(p => !p.left && p.seat === event.to.seat && p.name === event.to.name) && (event.reaction !== 'riverKingSplash' || room.players.some(p => !p.left && p.seat === event.from.seat && p.name === event.from.name))).map(event => <ReactionAnimation key={event.id} event={event} room={room} mySeat={mySeat} audio={audio} />)}
     <span className="reaction-announcement" role="status" aria-live="polite">{reactions.queued ? 'Reaction sent. Effects wait during all-in runouts and expire after five seconds.' : ''}</span>
   </>;
 }

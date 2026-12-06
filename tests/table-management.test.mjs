@@ -143,23 +143,29 @@ test('session timer starts on the first deal, extends from its deadline and fini
   assert.equal(r.players.reduce((total,p) => total + p.cashout,0), 2000, 'Closure never pays twice');
 });
 
-test('two disconnected turns sit the player out and a connected timeout resets the streak', () => {
-  for (const reconnected of [false,true]) {
+test('two missed decisions across hands sit the player out regardless of presence', () => {
+  for (const initialOnline of [false,true]) for (const reconnected of [false,true]) {
     const r = fixture();
     const first = r.players[0], other = r.players[1];
     startHand(r, 11000);
     assert.equal(r.turn, first.id);
-    tick(r, r.deadline, true, new Set([other.id]));
+    tick(r, r.deadline, true, new Set(initialOnline ? ids : [other.id]));
     assert.equal(first.disconnectedTimeouts, 1);
     assert.equal(r.phase, 'showdown');
     startHand(r, r.payoutFinishedAt + 1);
     if (r.turn !== first.id) act(r, r.turn, 'call', 0, r.deadline - 1);
     assert.equal(r.turn, first.id);
     tick(r, r.deadline, true, new Set(reconnected ? [first.id, other.id] : [other.id]));
-    assert.equal(first.disconnectedTimeouts, reconnected ? 0 : 2);
-    assert.equal(first.pendingSeatAction || null, reconnected ? null : 'sit_out');
+    assert.equal(first.disconnectedTimeouts, 2);
+    assert.equal(first.pendingSeatAction || null, 'sit_out');
     if (r.phase !== 'showdown') act(r, r.turn, 'fold', 0, r.deadline - 1);
-    assert.equal(Boolean(first.sittingOut), !reconnected);
+    assert.equal(first.sittingOut, true);
+    assert.equal(first.sitOutReason, initialOnline || reconnected ? 'automatic_inactivity' : 'automatic_disconnection');
+    const restored = structuredClone(r);
+    assert.throws(() => command(restored, first.id, {type:'set_away', away:false}), /Resume Playing/);
+    assert.throws(() => command(restored, first.id, {type:'ready'}), /Resume Playing/);
+    command(restored, first.id, {type:'resume_playing'});
+    assert.equal(restored.players[0].disconnectedTimeouts, 0);
   }
 });
 
@@ -265,4 +271,82 @@ test('buy-ins and reloads are capped per transaction, including legacy rooms', (
   command(room, ids[0], { type: 'join', buyin: 1000 });
   assert.equal(room.players[0].stack, 1000);
   assert.equal(room.players[0].cashout, 3000);
+});
+
+for (const game of ['NLH', 'PLO4', 'PLO5']) test(`${game}: force preserves a live hand, attribution and balances until explicit resume`, () => {
+  const room = fixture(game);
+  command(room, ids[2], {type:'join', name:'Charlie', buyin:1000});
+  startHand(room, 11000);
+  const player = room.players[0];
+  const force = {type:'force_sit_out', target:'seat-0-0'};
+  const before = [player.stack, player.buyins, player.total, player.cards];
+  assert.throws(() => command(room, 'spectator', force));
+  assert.throws(() => command(room, player.id, force));
+  command(room, ids[1], force);
+  command(room, ids[2], force);
+  assert.equal(player.satOutBy.id, ids[1]);
+  assert.equal(player.sittingOut, undefined);
+  assert.deepEqual([player.stack, player.buyins, player.total, player.cards], before);
+  assert.throws(() => command(room, player.id, {type:'resume_playing'}));
+  while (room.turn) act(room, room.turn, 'fold', 0, 12000);
+  assert.equal(player.sittingOut, true);
+  assert.equal(room.sitOutNotice.message, 'Alice has been sat out by Bob.');
+  startHand(room, room.payoutFinishedAt + 1);
+  assert.equal(player.inHand, false);
+  assert.equal(player.total, 0);
+  command(room, player.id, {type:'resume_playing'});
+  assert.equal(player.inHand, false);
+  while (room.turn) act(room, room.turn, 'fold');
+  startHand(room, room.payoutFinishedAt + 1);
+  assert.equal(player.inHand, true);
+});
+
+test('disconnect and reconnect preserve the clock and a manual decision resets the streak', () => {
+  const room = fixture();
+  startHand(room, 11000);
+  const player = room.players[0];
+  const deadline = room.deadline;
+  for (const present of [[], ids]) tick(room, deadline - 1, false, new Set(present));
+  assert.equal(room.deadline, deadline);
+  assert.equal(player.disconnectedTimeouts || 0, 0);
+  tick(room, deadline, false, new Set());
+  startHand(room, room.payoutFinishedAt + 1);
+  act(room, room.turn, 'call');
+  act(room, player.id, 'check');
+  assert.equal(player.disconnectedTimeouts, 0);
+});
+
+test('forced all-in player stays in both runouts and can reload while sitting out', () => {
+  const room = fixture();
+  startHand(room, 11000);
+  while (room.turn) {
+    const l = legal(room, room.turn);
+    act(room, room.turn, l.canRaise ? 'raise' : l.call ? 'call' : 'check', l.max, 12000);
+  }
+  assert.equal(room.phase, 'runout_vote');
+  const p = room.players[0];
+  command(room, ids[1], {type:'force_sit_out', target:'seat-0-0'});
+  assert.equal(p.folded, false);
+  for (const voter of room.runVote.voters) command(room, voter.id, {type:'runout_vote', choice:2}, room.runVote.opensAt);
+  tick(room, room.runVote.deadline);
+  assert.equal(room.runCount, 2);
+  assert.equal(p.sittingOut, true);
+  assert.equal(room.players.reduce((n, seat) => n + seat.stack, 0), 2000);
+  command(room, p.id, {type:'rebuy', amount:100});
+  assert.equal(p.sittingOut, true);
+  command(room, p.id, {type:'stand_up'}, room.payoutFinishedAt + 1);
+  assert.equal(p.left, true);
+  assert.equal(room.players.reduce((n, seat) => n + seat.stack + seat.cashout - seat.buyins, 0), 0);
+});
+
+test('legacy seat states and refreshes resolve to the correct prompt and badge', async () => {
+  const { resumeMessage, seatStatus } = await import('../lib/seat-status.mjs');
+  const seat = { sittingOut:true, away:true, disconnected:true };
+  assert.equal(resumeMessage(seat), '');
+  assert.equal(resumeMessage({...seat, disconnectedTimeouts:2}), 'You were automatically sat out due to repeated disconnection.');
+  assert.equal(resumeMessage({...seat, sitOutReason:'automatic_inactivity'}), 'You were automatically sat out because you missed two consecutive turns.');
+  assert.equal(resumeMessage({...seat, sitOutReason:'forced', satOutBy:{name:'Ashish'}}), 'You were made to sit out by Ashish.');
+  assert.equal(seatStatus(seat, false, true), 'SITTING OUT');
+  assert.equal(seatStatus({disconnectedTimeouts:1}, true, true), 'Timeout 1/2');
+  assert.equal(seatStatus({stack:10}, true, true), 'Joining next hand');
 });

@@ -1,4 +1,5 @@
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
+import { BlufferIcon, EggIcon, BlufferAnimation, EggAnimation, TridentFlight } from './reaction-extras';
 import { type ComponentType } from 'react';
 import { type PokerSound } from '../lib/poker-audio';
 const svgProps = { viewBox: '0 0 100 100', fill: 'none', 'aria-hidden': true as const };
@@ -85,6 +86,19 @@ function BadBeatArt() { return <UploadedArt name="bad-beat" />; }
 function RiverKingArt() { return <UploadedArt name="river-king" />; }
 function LuckyAnimation() { return <div className="social-flight uploaded-flight lucky-celebration"><UploadedArt name="lucky-bastard" animated /></div>; }
 function BadBeatAnimation() { return <div className="social-flight uploaded-flight bad-beat-celebration"><UploadedArt name="bad-beat" animated /></div>; }
+function RiverSplashAnimation({ impactTime = 0 }: { impactTime?: number }) {
+  const [landed, setLanded] = useState(() => Date.now() >= impactTime);
+  useEffect(() => {
+    const timer = setTimeout(() => setLanded(true), Math.max(0, impactTime - Date.now()));
+    return () => clearTimeout(timer);
+  }, [impactTime]);
+  return <>
+    <TridentFlight />
+    {landed && <div className="reaction-at-target river-bad-beat">
+      <UploadedArt name="bad-beat" animated />
+    </div>}
+  </>;
+}
 function RiverKingAnimation() { return <div className="reaction-at-target river-king-celebration"><UploadedArt name="river-king" animated /></div>; }
 function CheersAnimation() {
   return <>
@@ -95,11 +109,14 @@ function CheersAnimation() {
 function TomatoAnimation() { return <><div className="social-flight tomato-flight"><TomatoArt /></div><div className="reaction-at-target tomato-splat"><TomatoSplat /></div></>; }
 function LaughAnimation() { return <div className="social-flight laugh-flight"><div className="laugh-bounce"><LaughArt /></div></div>; }
 
-export const reactionRenderers: Record<string, { Icon: ComponentType; Animation: ComponentType; sound: PokerSound }> = {
+export const reactionRenderers: Record<string, { Icon: ComponentType; Animation: ComponentType<{ impactTime?: number }>; sound: PokerSound }> = {
   cheers: { Icon: CheersArt, Animation: CheersAnimation, sound: 'cheers' },
   tomato: { Icon: TomatoArt, Animation: TomatoAnimation, sound: 'tomato' },
   laugh: { Icon: LaughArt, Animation: LaughAnimation, sound: 'laugh' },
   lucky: { Icon: LuckyArt, Animation: LuckyAnimation, sound: 'lucky' },
   badBeat: { Icon: BadBeatArt, Animation: BadBeatAnimation, sound: 'badBeat' },
+  bluffer: { Icon: BlufferIcon, Animation: BlufferAnimation, sound: 'bluffer' },
+  eggSplat: { Icon: EggIcon, Animation: EggAnimation, sound: 'eggSplat' },
+  riverKingSplash: { Icon: RiverKingArt, Animation: RiverSplashAnimation, sound: 'riverKingSplash' },
   riverKing: { Icon: RiverKingArt, Animation: RiverKingAnimation, sound: 'win' }
 };

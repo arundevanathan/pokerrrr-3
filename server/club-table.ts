@@ -6,7 +6,7 @@ import { PlayerAuth, sessionCookie } from './player-auth.mjs';
 import { PROTOCOL_VERSION } from '../lib/protocol/poker.mjs';
 import { SocialService } from './social-service.mjs';
 import { presenceView } from '../lib/presence.mjs';
-import { reactionsEnabled } from '../lib/reactions.mjs';
+import { reactionsEnabled, RIVER_KING_SPLASH_DELAY_MS } from '../lib/reactions.mjs';
 import { view } from '../lib/poker.mjs';
 import { handDataCsv } from '../lib/hand-history-export.mjs';
 type Peer = {
@@ -439,8 +439,8 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
     if (!code) return;
     const room = await this.ctx.storage.get<{
       phase: string; completed: number; showdownAt: number;
-      players: { seat: number; name: string }[];
-      riverKings?: { seat: number; run: number }[];
+      players: { id: string; seat: number; name: string; left?: boolean }[];
+      riverKings?: { seat: number; run: number; potAmount: number; badBeatTargetId?: string }[];
       presentation: { runs: { resultAt: number }[] };
     }>(`room:${code}`);
     if (!room || room.phase !== 'showdown') return;
@@ -454,12 +454,16 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
       });
       if (!claimed || Date.now() > room.showdownAt + 2000) continue;
       const player = room.players.find(p => p.seat === seat);
-      const run = Math.min(...events.filter(e => e.seat === seat).map(e => e.run));
-      if (!player) continue;
-      const resultAt = room.showdownAt + room.presentation.runs[run - 1].resultAt;
-      await this.broadcastReaction({ id: key, code, reaction: 'riverKing',
-        startedAt: Math.max(Date.now() + 200, resultAt),
+      const first = events.filter(e => e.seat === seat).sort((a, b) => a.run - b.run || b.potAmount - a.potAmount)[0];
+      const run = first && room.presentation.runs[first.run - 1];
+      if (!player || !run) continue;
+      const startedAt = Math.max(Date.now() + 200, room.showdownAt + run.resultAt);
+      await this.broadcastReaction({ id: key, code, reaction: 'riverKing', startedAt,
         from: { seat: null, name: 'River King' }, to: { seat, name: player.name } });
+      const target = room.players.find(p => p.id === first.badBeatTargetId && !p.left && p.seat !== seat);
+      if (target && !player.left) await this.broadcastReaction({ id: key + ':splash', code, reaction: 'riverKingSplash',
+        startedAt: startedAt + RIVER_KING_SPLASH_DELAY_MS, from: { seat, name: player.name },
+        to: { seat: target.seat, name: target.name } });
     }
   }
   // Reactions are ephemeral and scoped to current table participants. No replay

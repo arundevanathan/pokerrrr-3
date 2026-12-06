@@ -6069,3 +6069,8 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   filter: grayscale(1); opacity: .45; background: #303438; cursor: not-allowed;
 }
 .in-game .hand-and-raise .raise-slider-control input:disabled { pointer-events: none; }
+
+.seat-info.sitting-out { filter: grayscale(1); opacity: .72; }
+.seat-state.timeout-warning { color: #ffcf73; }
+dialog.seat-dialog { margin: auto; color: inherit; }
+dialog.seat-dialog::backdrop { background: rgb(0 0 0 / .7); }

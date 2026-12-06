@@ -224,12 +224,31 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     assert.equal((await api(host,null,code)).version,room.version);
     console.log('Verified disconnected/reconnected seats, preserved stack/eligibility and cross-transport command deduplication/stale rejection.');
 
+    const force = commandEnvelope({type:'force_sit_out', code, target:room.players.find(p => p.seat === 2).id}, room);
+    await assert.rejects(api(observer, force), /join|seat/i);
+    const forced = await api(host, force);
+    const oldResume = commandEnvelope({type:'resume_playing', code}, room);
+    await assert.rejects(api(friend, oldResume), /changed/i);
+    const fresh = await api(friend, null, code);
+    const satOut = fresh.players.find(p => p.id === friend);
+    assert.equal(satOut.sittingOut, true);
+    assert.deepEqual(satOut.satOutBy, {name:'Integration Host'});
+    assert.equal(satOut.stack, 950);
+    await assert.rejects(api(friend, commandEnvelope({type:'ready', code}, fresh)), /Resume Playing/);
+    const resume = commandEnvelope({type:'resume_playing', code}, fresh);
+    const resumedSeat = await api(friend, resume);
+    const resumedAgain = await api(friend, resume);
+    assert.deepEqual(resumedSeat.ack, resumedAgain.ack);
+    assert.equal(resumedSeat.players.find(p => p.id === friend).sittingOut, false);
+    assert.ok(resumedSeat.version > forced.version);
+    room = await api(host, null, code);
+
     // Cosmetic events use their own endpoint: no betting version/receipt changes.
     const react = (token, body, origin) => request(new URL('/api/reactions', base), {
       method: 'POST', headers: {Cookie: cookies.get(token), 'Content-Type': 'application/json', ...(origin && {Origin: origin})},
       body: JSON.stringify(body)
     });
-    const reactionInput = {code, requestId: crypto.randomUUID(), reaction: 'chappal', targetSeat: 2};
+    const reactionInput = {code, requestId: crypto.randomUUID(), reaction: 'bluffer', targetSeat: 2};
     assert.equal((await react(host, reactionInput, 'https://other.test')).status, 403);
     if (['staging', 'production'].includes(environment)) {
       assert.equal((await request(new URL('/api/reactions', base), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(reactionInput)})).status, 401);
@@ -243,9 +262,14 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       assert.deepEqual(friendEvent.event, hostEvent.event);
       assert.equal(hostEvent.event.from.name, 'Integration Host');
       assert.equal(hostEvent.event.to.seat, 2);
+      assert.equal(hostEvent.event.reaction, 'bluffer');
+      assert.equal((await react(observer, {...reactionInput, reaction: 'riverKingSplash', requestId: crypto.randomUUID()})).status, 400);
       assert.equal((await api(host, null, code)).version, room.version);
       assert.equal((await react(host, {...reactionInput, requestId: crypto.randomUUID()})).status, 429);
-      assert.equal((await react(friend, {...reactionInput, requestId: crypto.randomUUID(), targetSeat: 6})).status, 200);
+      assert.equal((await react(friend, {...reactionInput, requestId: crypto.randomUUID(), reaction: 'eggSplat', targetSeat: 6})).status, 200);
+      const eggEvent = await waitFor(() => h.messages.find(m => m.type === 'reaction' && m.event.reaction === 'eggSplat'));
+      assert.equal(eggEvent.event.from.seat, 2);
+      assert.equal(eggEvent.event.to.seat, 6);
       assert.equal((await react(host, reactionInput)).status, 200);
       const reconnected = await peer(friend);
       await sleep(100);

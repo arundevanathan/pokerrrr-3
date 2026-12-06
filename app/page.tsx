@@ -15,9 +15,10 @@ import { TurnBeam } from './turn-beam';
 import { TableAwards } from './table-awards';
 import { ChatButton, ChatDrawer, SpeechBubbles } from './table-chat';
 import { useSocial } from '../lib/client/use-social';
+import { resumeMessage, seatStatus } from '../lib/seat-status.mjs';
 import { TableReactions } from './table-reactions';
-import { useReactions } from '../lib/client/use-reactions';
-import { reactionsEnabled } from '../lib/reactions.mjs';
+import { useReactions, type ReactionRoom } from '../lib/client/use-reactions';
+import { reactionsEnabled, RIVER_KING_SPLASH_DELAY_MS } from '../lib/reactions.mjs';
 import { newRoom, command, startHand, act, legal, view, resolveAlias, tick, shortcutRaiseTo } from '../lib/client/practice.mjs';
 import { PokerClient, type Connection } from '../lib/client/poker-client';
 import { isBet } from '../lib/protocol/poker.mjs';
@@ -181,6 +182,9 @@ export default function Home() {
     }),
     [authLoading, setAuthLoading] = useState(true),
     [authEpoch, setAuthEpoch] = useState(0);
+  const [forceTarget, setForceTarget] = useState<{ code: string; id: string; name: string } | null>(null);
+  const seatDialog = useRef<HTMLDialogElement>(null);
+  const seatBackdropPressed = useRef(false);
   const autoResume = useRef(true);
   const [connection, setConnection] = useState<Connection>('connecting');
   const transport = useRef<PokerClient | null>(null);
@@ -478,7 +482,7 @@ export default function Home() {
         });
         update(view(demo.current, token.current));
       } else {
-        const actionRoom = isBet(type) ? room : current.current;
+        const actionRoom = isBet(type) || type === 'force_sit_out' || type === 'resume_playing' ? room : current.current;
         const r = await api({
           type,
           code: actionRoom?.code,
@@ -573,6 +577,22 @@ export default function Home() {
     setError('');
     update(view(r, token.current));
   }
+  function previewRiverKing() {
+    if (!showTestTools || !demo.current) return;
+    const r: ReactionRoom | null = current.current;
+    if (!r || r.phase === 'closed') return;
+    const winner = r.players.find(p => !p.left && p.id === r.me);
+    const loser = r.players.find(p => !p.left && p.id !== r.me);
+    if (!winner || !loser) return;
+    const now = Date.now(), id = crypto.randomUUID();
+    const from = { seat: winner.seat, name: winner.name };
+    const to = { seat: loser.seat, name: loser.name };
+    setPanel('');
+    reactions.receive({ id, code: r.code, reaction: 'riverKing', startedAt: now + 200,
+      from: { seat: null, name: 'River King' }, to: from }, now);
+    reactions.receive({ id: id + ':splash', code: r.code, reaction: 'riverKingSplash',
+      startedAt: now + 200 + RIVER_KING_SPLASH_DELAY_MS, from, to }, now);
+  }
   async function retryLastAction() {
     if (pending.current) return;
     pending.current = true;
@@ -632,6 +652,20 @@ export default function Home() {
     myTurn = room?.turn === room?.me,
     l = room?.legal,
     seconds = room?.deadline ? Math.max(0, Math.ceil((room.deadline - clock - offset.current) / 1000)) : 0;
+  const resumeText = room && room.phase !== 'closed' && !room.terminationPending && !me?.left && me?.sittingOut ? resumeMessage(me) : '';
+  const confirmingForce = forceTarget && forceTarget.code === room?.code && room?.phase !== 'closed' && room?.players.some((p: { id: string; left?: boolean }) => p.id === forceTarget.id && !p.left);
+  const dismissSeatConfirmation = () => {
+    if (!resumeText && !pending.current) setForceTarget(null);
+  };
+  const isSeatBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => {
+    if (event.target !== event.currentTarget) return false;
+    const { left, top, right, bottom } = event.currentTarget.getBoundingClientRect();
+    return event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom;
+  };
+  const showSeatDialog = Boolean(resumeText || confirmingForce);
+  useEffect(() => {
+    if (showSeatDialog) seatDialog.current?.showModal();
+  }, [showSeatDialog]);
   useEffect(() => {
     if (foldDecision && (panel !== 'fold-confirm' || !foldConfirmationValid(foldDecision, room))) {
       setFoldDecision(null);
@@ -866,6 +900,7 @@ export default function Home() {
                 win = effects.resultReady ? winners.find((w: any) => w.id === p?.id) : null,
                 cardCount = room.game === 'NLH' ? 2 : room.game === 'PLO4' ? 4 : 5,
                 visibleCount = effects.visibleHoleCards(s, cardCount);
+              const status = p && seatStatus(p, handActive, !demo.current);
               return <div key={s} data-seat-index={s} data-relative-seat={(s - (me?.seat || 0) + room.settings.seats) % room.settings.seats} className={`seat ${p ? 'occupied' : 'open'} ${!p && seated && room.phase !== 'lobby' ? 'unavailable-seat' : ''} ${live && !effects.presentationBusy && p?.id === room.turn ? 'acting' : ''} ${p?.folded && handActive ? 'folded' : ''} ${p?.id === room.me ? 'your-seat' : ''} ${p?.cards?.length ? 'cards-revealed' : 'cards-concealed'} ${cardCount > 2 ? 'omaha-seat' : ''} ${win ? 'winner-seat' : ''}`} data-card-count={cardCount} style={{
                 '--reveal-count': cardCount,
                 left: `clamp(var(--seat-edge-x), ${x}%, calc(100% - var(--seat-edge-x)))`,
@@ -887,7 +922,7 @@ export default function Home() {
                       </span>)}
                     </div>}
                   </div> : null}
-                  <div className="seat-info"
+                  <div className={p.sittingOut ? "seat-info sitting-out" : "seat-info"}
                     data-reaction-target={enableReactions && p.id !== room.me && room.phase !== 'closed' ? s : undefined}
                     role={room.phase !== 'closed' && (p.id === room.me || enableReactions) ? 'button' : undefined}
                     tabIndex={room.phase !== 'closed' && (p.id === room.me || enableReactions) ? 0 : undefined}
@@ -923,7 +958,7 @@ export default function Home() {
                   {equity && p.id !== room.me && p.inHand && !p.folded && <span className={`showdown-equity ${equity.updating ? 'is-updating' : ''}`} aria-label={equity.updating ? `${p.name} showdown equity is updating` : `${p.name} showdown equity ${equity.equities[p.id]?.toFixed(0)} percent${equity.exact ? '' : ', estimated'}`}>
                     {equity.equities[p.id] === undefined ? '…' : equityLabel(equity.equities[p.id], equity.exact)}
                   </span>}
-                  {p.disconnected && !demo.current ? <span className="seat-state disconnected" role="status">Disconnected</span> : p.away && <span className="seat-state">Sit out</span>}
+                  {status && <span className={`seat-state ${status === 'Timeout 1/2' ? 'timeout-warning' : status === 'Disconnected' ? 'disconnected' : ''}`} role="status">{status}</span>}
                   {p.inHand && !p.away && !p.disconnected && p.action === 'Check' && !effects.dealing && room.phase !== 'closed' && <span className="player-action">Check</span>}
                   {handActive && p.bet > 0 && p.action !== 'Check' && <div className="seat-bet">● {fmt(p.bet)}</div>}
                 </> : <button className="seat-choice" aria-label={`Choose seat ${s + 1}`} disabled={controlsBusy || seated || room.phase === 'closed' || room.terminationPending} onClick={() => chooseSeat(s)}>
@@ -935,7 +970,7 @@ export default function Home() {
             })}
 
             <TableMotion room={room} mySeat={me?.seat || 0} effects={effects} />
-            {enableReactions && <TableReactions room={room} mySeat={me?.seat || 0} reactions={{ ...reactions, send: async reaction => {
+            {enableReactions && <TableReactions forceSitOut={seated && !me.away && !me.pendingSeatAction && !room.terminationPending ? target => setForceTarget({ code: room.code, id: target.id, name: target.name }) : undefined} room={room} mySeat={me?.seat || 0} reactions={{ ...reactions, send: async reaction => {
               const target = room.players.find((p: any) => !p.left && p.seat === reactions.target);
               const sent = await reactions.send(reaction);
               if (sent && demo.current && target) social.practiceEntry({ kind: 'reaction', reaction, to: { name: target.name, seat: target.seat } });
@@ -1047,6 +1082,28 @@ export default function Home() {
 
     </main>}
 
+    {showSeatDialog && <dialog ref={seatDialog} className="modal confirmation-dialog seat-dialog" aria-labelledby="seat-dialog-title" aria-describedby="seat-dialog-description"
+      onCancel={e => { e.preventDefault(); dismissSeatConfirmation(); }}
+      onPointerDown={e => { seatBackdropPressed.current = isSeatBackdrop(e); }}
+      onPointerCancel={() => { seatBackdropPressed.current = false; }}
+      onClick={e => {
+        if (seatBackdropPressed.current && isSeatBackdrop(e)) dismissSeatConfirmation();
+        seatBackdropPressed.current = false;
+      }}>
+      {!resumeText && <button type="button" className="seat-dialog-close" aria-label="Close sit-out confirmation" onClick={dismissSeatConfirmation}><X size={20} aria-hidden="true" /></button>}
+      <h2 id="seat-dialog-title">{resumeText ? "You've been sat out" : `Make ${forceTarget?.name} sit out?`}</h2>
+      <p id="seat-dialog-description">{resumeText || 'They will not be dealt into the next hand until they resume playing.'}</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="actions seat-dialog-actions">{resumeText ? <button className="primary" disabled={controlsBusy} onClick={async () => {
+        if (await send('resume_playing')) setForceTarget(null);
+      }}>Resume Playing</button> : <>
+        <button type="button" className="secondary" onClick={dismissSeatConfirmation}>Cancel</button>
+        <button className="primary" disabled={controlsBusy} onClick={async () => {
+          if (await send('force_sit_out', { target: forceTarget?.id })) setForceTarget(null);
+        }}>Sit Out</button>
+      </>}</div>
+    </dialog>}
+    {room?.sitOutNotice && clock + offset.current < room.sitOutNotice.at + 3500 && <div className="toast" role="status">{room.sitOutNotice.message}</div>}
     {notice && <div className="toast" role="status">
       <CheckCircle2 size={18} />
       {notice}
@@ -1155,10 +1212,11 @@ export default function Home() {
             }}>Add {minutes} min</button>)}
           </div>}
           <div className="menu-list">
+            {showTestTools && demo.current && <button onClick={previewRiverKing}>Preview River King</button>}
             {showTestTools && demo.current && <button onClick={previewAllIn}><Layers3 size={18} /> Preview hand equities</button>}
             {showTestTools && demo.current && live && <button onClick={previewRabbitHunt}>Preview Rabbit Hunt</button>}
             {seated && room.phase !== 'closed' && <>
-              <button onClick={() => send('ready')} disabled={controlsBusy || me.pendingSeatAction === 'leave' || room.terminationPending}>
+              <button onClick={() => send('ready')} disabled={controlsBusy || Boolean(resumeMessage(me)) || me.pendingSeatAction === 'leave' || room.terminationPending}>
                 {me.pendingSeatAction === 'sit_out' ? 'Cancel Sit Out' : me.away ? 'Sit In' : 'Sit Out'}
               </button>
             </>}

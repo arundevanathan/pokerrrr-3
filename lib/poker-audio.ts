@@ -1,4 +1,4 @@
-import { REACTIONS } from './reactions.mjs';
+import { effectDefinition, REACTIONS } from './reactions.mjs';
 const gameSamples = {
   call: '/sounds/call.wav',
   raise: '/sounds/raise.wav',
@@ -8,7 +8,7 @@ const gameSamples = {
   'your-turn': '/sounds/your-turn.wav',
 } as const;
 type GameSample = keyof typeof gameSamples;
-export type PokerSound = GameSample | 'raise' | 'allin' | keyof typeof REACTIONS;
+export type PokerSound = GameSample | 'raise' | 'allin' | keyof typeof REACTIONS | 'riverKingSplash';
 export class PokerAudio {
   private context: AudioContext | null = null;
   private nodes = new Set<AudioScheduledSourceNode>();
@@ -80,7 +80,7 @@ export class PokerAudio {
     }
     if (ctx.state !== 'running') return;
     const at = ctx.currentTime + Math.max(0, delayMs) / 1000;
-    const social = Object.hasOwn(REACTIONS, kind) ? REACTIONS[kind as keyof typeof REACTIONS] : null;
+    const social = effectDefinition(kind);
     const impact = ctx.currentTime + Math.max(0, delayMs + (social?.impactAt || 0)) / 1000;
     const sample = kind === 'allin' ? 'call' : kind;
     if (Object.hasOwn(gameSamples, sample)) {
@@ -158,6 +158,16 @@ export class PokerAudio {
       noise(impact + .021, .085, 1060, .11);
       noise(impact + .048, .034, 2760, .042);
       noise(impact + .062, .13, 380, .07);
+    } else if (kind === 'eggSplat') {
+      noise(impact, .022, 2650, .105);
+      noise(impact + .008, .10, 720, .13);
+    } else if (kind === 'bluffer') {
+      tone(impact, 144, .13, .11, .54, 'triangle');
+      noise(impact + .007, .075, 720, .14);
+    } else if (kind === 'riverKingSplash') {
+      noise(impact, .19, 1100, .15);
+      noise(impact + .04, .28, 670, .09);
+      tone(impact + .12, 185, .11, .035, .57);
     } else if (kind === 'lucky') {
       [660, 880, 1100].forEach((pitch, index) => tone(impact + index * .08, pitch, .16, .045));
     } else if (kind === 'badBeat') {

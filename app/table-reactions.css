@@ -128,3 +128,88 @@
 /* Crop the wide transparent canvas around the central Poseidon artwork. */
 .river-king-avatar .uploaded-reaction-art img { position: absolute; width: 290%; height: 100%; max-width: none; left: 50%; top: 0; transform: translateX(-50%); object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { .river-king-avatar { animation-name: reaction-caption; } }
+
+/* Eight reactions fit in two rows, retaining thumb-sized hit areas. */
+.reaction-choices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.reaction-choices button { min-height: 48px; padding: 4px; }
+.reaction-choices svg { width: min(40px, 100%); height: 40px; }
+.directed-flight {
+  position: absolute; left: var(--reaction-from-x); top: var(--reaction-from-y);
+  width: 66px; height: 66px; opacity: 0; transform: translate(-50%, -50%);
+  animation: directed-fly var(--directed-flight-time) ease-in var(--reaction-delay) both;
+}
+.directed-flight svg { width: 100%; height: 100%; filter: drop-shadow(0 3px 3px #0008); }
+.bull-flight svg { animation: bull-charge 105ms linear var(--reaction-delay) infinite; }
+.egg-flight { width: 43px; height: 43px; animation-name: egg-toss; animation-timing-function: linear; }
+.trident-flight { width: 84px; height: 42px; transform: translate(-50%, -50%) rotate(var(--trident-angle, 0rad)); }
+.trident-flight svg { filter: drop-shadow(-6px 0 4px #e9a54385); }
+.directed-impact, .directed-reaction-caption {
+  opacity: 0; animation: hit-and-hold var(--directed-impact-life) linear var(--directed-impact-at) both;
+}
+.directed-impact { width: 86px; height: 86px; }
+.directed-reaction-caption {
+  position: absolute; left: clamp(83px, var(--reaction-to-x), calc(100% - 83px));
+  top: max(17px, calc(var(--reaction-to-y) - 43px)); transform: translate(-50%, -50%); z-index: 1;
+  padding: 4px 8px; border: 1px solid #f3cf88; border-radius: 9px;
+  background: #eaaa66; box-shadow: 0 3px 8px #160f0ad1; color: #2a1c13;
+  font-size: clamp(10px, 2.7vw, 13px); letter-spacing: .06em; white-space: nowrap; font-weight: 900;
+  animation-name: directed-title;
+}
+.reaction-eggSplat .directed-reaction-caption { background: #ffca60; }
+.river-bad-beat { width: 128px; height: 64px; animation: reaction-caption var(--directed-impact-life) linear both; }
+.reaction-steam { animation: steam-puff 580ms ease-in-out var(--directed-impact-at) infinite alternate; }
+@keyframes directed-fly {
+  0% { opacity: 0; } 9%, 94% { opacity: 1; }
+  100% { left: var(--reaction-to-x); top: var(--reaction-to-y); opacity: 0; }
+}
+@keyframes egg-toss {
+  0% { opacity: 0; } 8%, 94% { opacity: 1; }
+  50% { left: var(--reaction-arc-x); top: var(--reaction-arc-y); transform: translate(-50%, -50%) rotate(160deg); }
+  100% { left: var(--reaction-to-x); top: var(--reaction-to-y); transform: translate(-50%, -50%) rotate(326deg); opacity: 0; }
+}
+@keyframes bull-charge {
+  0%, 100% { transform: scaleX(var(--reaction-facing)) translateY(1px) rotate(-3deg); }
+  50% { transform: scaleX(var(--reaction-facing)) translateY(-5px) rotate(3deg); }
+}
+@keyframes hit-and-hold {
+  0% { opacity: 0; scale: .66; } 11% { opacity: 1; scale: 1.12; }
+  24%, 75% { opacity: 1; scale: 1; } 100% { opacity: 0; scale: .9; }
+}
+@keyframes directed-title {
+  0% { opacity: 0; transform: translate(-50%, -38%) scale(.9); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.06); }
+  23%, 80% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -55%); }
+}
+@keyframes steam-puff { from { transform: translateY(3px); opacity: .48; } to { transform: translateY(-4px); opacity: .96; } }
+@media (prefers-reduced-motion: reduce) {
+  .directed-flight { display: none; }
+  .directed-impact, .directed-reaction-caption { animation-name: reaction-caption; }
+  .reaction-steam { animation: none; }
+}
+
+/* Table actions are deliberately distinct from the instant reaction buttons. */
+.reaction-picker-actions { margin-top: 11px; padding-top: 9px; border-top: 1px solid #b4926059; }
+.reaction-picker .reaction-force-button {
+  box-sizing: border-box; width: 100%; min-height: 44px; padding: 7px 10px;
+  border: 1px solid #be816fb3; border-radius: 9px; background: #743d3536;
+  color: #f5c5b5; font-size: 12px; font-weight: 700; cursor: pointer; touch-action: manipulation;
+}
+.reaction-picker .reaction-force-button:hover, .reaction-picker .reaction-force-button:focus-visible {
+  border-color: #edaa95; background: #80423866;
+}
+.reaction-picker .reaction-force-button:focus-visible { outline: 2px solid #efb7a4; outline-offset: 2px; }
+
+/* The native seat dialog has a dismissible confirmation and a mandatory resume mode. */
+dialog.seat-dialog { color: #f6edda; }
+.seat-dialog:has(.seat-dialog-close) h2 { padding-right: 36px; }
+.seat-dialog-close {
+  position: absolute; top: 10px; right: 10px; display: grid; place-items: center;
+  width: 44px; height: 44px; padding: 0; border: 1px solid #9d896c66;
+  border-radius: 10px; background: #293a31; color: #f7ead3; cursor: pointer;
+}
+.seat-dialog .seat-dialog-actions { display: flex; align-items: stretch; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.seat-dialog .seat-dialog-actions button { flex: 1; min-height: 46px; padding: 8px 13px; border-radius: 9px; }
+.seat-dialog .seat-dialog-actions .secondary { background: #2a3b32; border: 1px solid #8a9986; color: #fff3dc; }
+.seat-dialog-close:hover, .seat-dialog .seat-dialog-actions .secondary:hover { background: #3a4c40; }
+.seat-dialog-close:focus-visible, .seat-dialog .seat-dialog-actions button:focus-visible { outline: 2px solid #ffd798; outline-offset: 3px; }

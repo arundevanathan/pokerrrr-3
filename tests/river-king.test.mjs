@@ -25,6 +25,7 @@ for (const [game, expected] of [['NLH', 2 / 44], ['PLO4', 6 / 40], ['PLO5', 8 / 
     finish(r, false, 2000);
     assert.equal(r.riverKings.length, 1);
     assert.equal(r.riverKings[0].winnerId, 'bob');
+    assert.equal(r.riverKings[0].badBeatTargetId, 'alice');
     assert.equal(r.riverKings[0].turnEquity, expected);
     assert.deepEqual(r.riverKings[0].sufferedBy, ['alice']);
     assert.equal(r.riverKings[0].potAmount, 200);
@@ -33,6 +34,7 @@ for (const [game, expected] of [['NLH', 2 / 44], ['PLO4', 6 / 40], ['PLO5', 8 / 
     assert.equal(safe.riverKings, undefined);
     assert.equal(JSON.stringify(safe).includes('winnerId'), false);
     assert.equal(JSON.stringify(safe).includes('sufferedBy'), false);
+    assert.equal(JSON.stringify(safe).includes('badBeatTargetId'), false);
     assert.equal(JSON.stringify(safe).includes('turnEquity'), false);
   });
 }
@@ -89,6 +91,10 @@ test('analytics records commit once across retries, preserving all independent p
 });
 test('automatic effect cannot be sent manually and is deduplicated/expired by receiver', () => {
   assert.equal(reactionDefinition('riverKing'), null);
+  assert.equal(reactionDefinition('riverKingSplash'), null);
+  const splash = { id: 'splash-1', code: 'ABC234', reaction: 'riverKingSplash', startedAt: 12500, from: { seat: 1 }, to: { seat: 0 } };
+  assert.equal(acceptReaction(splash, 'ABC234', new Map(), 10000), true);
+  assert.equal(acceptReaction({ ...splash, to: { seat: 1 } }, 'ABC234', new Map(), 10000), false);
   const event = { id: 'king-1', code: 'ABC234', reaction: 'riverKing', startedAt: 10000, from: { seat: null }, to: { seat: 1 } };
   const seen = new Map();
   assert.equal(acceptReaction(event, 'ABC234', seen, 9000), true);

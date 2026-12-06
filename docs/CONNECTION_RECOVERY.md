@@ -117,3 +117,5 @@ metadata writes, while reaction start and expiry each persist their changes. Ala
 coverage includes repeated deadlines, earlier deadlines and consumption/re-arming.
 Production savings must be compared over similar player-hours/hands after promotion;
 these tests are not a measured production reduction percentage.
+
+Two consecutive expired betting decisions, including across hands, schedule a sit-out after the current hand. A successful betting action resets the streak. Both expirations must occur offline for the prompt to cite repeated disconnection. Reconnecting alone preserves the streak and any sit-out. An active seated player can also request a sit-out from another player's avatar. Once effective, either enforced sit-out requires the affected player's explicit Resume Playing command.
