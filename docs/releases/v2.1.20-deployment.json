@@ -1,0 +1,11 @@
+{
+  "tag": "v2.1.20",
+  "commit": "57dc97250ea6956722bfb8d6ff2e0e1ffeef18a7",
+  "workerVersion": "c4ea5ff1-9810-4c18-8971-396dbf35a467",
+  "deploymentId": "92dd4575-2b70-4f84-9f63-3e6544d0f3b8",
+  "rollbackVersion": "336f7258-e493-4d2b-b2ba-3a748a574b9a",
+  "verifiedAt": "2026-12-06T11:37:18.270Z",
+  "productionUrl": "https://dunzo-club.arun-devanathan.workers.dev/",
+  "trafficPercent": 100,
+  "validation": "All three GitHub CI jobs passed, including the isolated production build and disposable multiplayer smoke. Verified exact source on live production health, multiplayer readiness, 100% traffic, and unchanged ClubTable storage bindings and runtime. Egg Splat and Bluffer were checked on mobile and desktop layouts on the staging build. User approved production promotion."
+}
