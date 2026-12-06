@@ -1,0 +1,11 @@
+{
+  "tag": "v2.1.21",
+  "commit": "efbbeb20d8b7e5c7f4f32f24912edea4fc5bbbe5",
+  "workerVersion": "2c2664ac-cdce-4477-bb7a-aed88d1079e3",
+  "deploymentId": "f077797f-a82a-46ac-9879-04888d303d2a",
+  "rollbackVersion": "c4ea5ff1-9810-4c18-8971-396dbf35a467",
+  "verifiedAt": "2026-12-06T18:16:21.627Z",
+  "productionUrl": "https://dunzo-club.arun-devanathan.workers.dev/",
+  "trafficPercent": 100,
+  "validation": "All three CI jobs passed. The PLO5 queued reload was tested at two mobile sizes and desktop on the same application source; Rankings, chat and reload were tappable. Confirmed production health, multiplayer readiness, the live layout stylesheet, 100% traffic, and unchanged storage bindings and runtime."
+}
