@@ -159,11 +159,16 @@ export class PokerAudio {
       noise(impact + .048, .034, 2760, .042);
       noise(impact + .062, .13, 380, .07);
     } else if (kind === 'eggSplat') {
-      noise(impact, .022, 2650, .105);
-      noise(impact + .008, .10, 720, .13);
+      // Brittle shell first, then the thicker wet slap underneath.
+      noise(impact, .027, 2990, .14);
+      noise(impact + .008, .098, 890, .19);
+      noise(impact + .028, .105, 440, .088);
+      noise(impact + .065, .05, 1540, .045);
     } else if (kind === 'bluffer') {
-      tone(impact, 144, .13, .11, .54, 'triangle');
-      noise(impact + .007, .075, 720, .14);
+      // A low plop at landing and a short, softer settling sound.
+      tone(impact, 152, .12, .12, .43, 'sine');
+      noise(impact + .006, .10, 550, .16);
+      tone(impact + .073, 102, .074, .045, .74, 'sine');
     } else if (kind === 'riverKingSplash') {
       noise(impact, .19, 1100, .15);
       noise(impact + .04, .28, 670, .09);
