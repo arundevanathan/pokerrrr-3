@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.1.20 — 6 December 2026
+
+- Give Egg Splat a quicker hit and a wet, dripping finish.
+- Slow the Bluffer charge and make the drop come from the bull.
+
+[Release notes](docs/releases/v2.1.20.md)
+
 ## v2.1.19 — 6 December 2026
 
 - Add automatic and player-initiated sit-outs with explicit resume.

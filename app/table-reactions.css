@@ -139,7 +139,6 @@
   animation: directed-fly var(--directed-flight-time) ease-in var(--reaction-delay) both;
 }
 .directed-flight svg { width: 100%; height: 100%; filter: drop-shadow(0 3px 3px #0008); }
-.bull-flight svg { animation: bull-charge 105ms linear var(--reaction-delay) infinite; }
 .egg-flight { width: 43px; height: 43px; animation-name: egg-toss; animation-timing-function: linear; }
 .trident-flight { width: 84px; height: 42px; transform: translate(-50%, -50%) rotate(var(--trident-angle, 0rad)); }
 .trident-flight svg { filter: drop-shadow(-6px 0 4px #e9a54385); }
@@ -155,7 +154,6 @@
   font-size: clamp(10px, 2.7vw, 13px); letter-spacing: .06em; white-space: nowrap; font-weight: 900;
   animation-name: directed-title;
 }
-.reaction-eggSplat .directed-reaction-caption { background: #ffca60; }
 .river-bad-beat { width: 128px; height: 64px; animation: reaction-caption var(--directed-impact-life) linear both; }
 .reaction-steam { animation: steam-puff 580ms ease-in-out var(--directed-impact-at) infinite alternate; }
 @keyframes directed-fly {
@@ -166,10 +164,6 @@
   0% { opacity: 0; } 8%, 94% { opacity: 1; }
   50% { left: var(--reaction-arc-x); top: var(--reaction-arc-y); transform: translate(-50%, -50%) rotate(160deg); }
   100% { left: var(--reaction-to-x); top: var(--reaction-to-y); transform: translate(-50%, -50%) rotate(326deg); opacity: 0; }
-}
-@keyframes bull-charge {
-  0%, 100% { transform: scaleX(var(--reaction-facing)) translateY(1px) rotate(-3deg); }
-  50% { transform: scaleX(var(--reaction-facing)) translateY(-5px) rotate(3deg); }
 }
 @keyframes hit-and-hold {
   0% { opacity: 0; scale: .66; } 11% { opacity: 1; scale: 1.12; }
@@ -213,3 +207,85 @@ dialog.seat-dialog { color: #f6edda; }
 .seat-dialog .seat-dialog-actions .secondary { background: #2a3b32; border: 1px solid #8a9986; color: #fff3dc; }
 .seat-dialog-close:hover, .seat-dialog .seat-dialog-actions .secondary:hover { background: #3a4c40; }
 .seat-dialog-close:focus-visible, .seat-dialog .seat-dialog-actions button:focus-visible { outline: 2px solid #ffd798; outline-offset: 3px; }
+
+/* The Bluffer timeline is 2350 ms: arrival at 34%, drop lands at 48%.
+   The drop and tail share the bull's local coordinates, including when mirrored. */
+.bull-flight {
+  --bull-stop-x: clamp(37px, calc(var(--reaction-to-x) + var(--reaction-facing) * 26px), calc(100% - 37px));
+  --bull-stop-y: max(21px, calc(var(--reaction-to-y) - 23px));
+  width: 82px; height: 82px;
+  animation: bull-travel var(--reaction-duration) linear var(--reaction-delay) both;
+}
+.bull-flight svg { overflow: visible; animation: none; transform: scaleX(var(--reaction-facing)); }
+.bull-body { transform-origin: 50px 79px; animation: bull-body var(--reaction-duration) linear var(--reaction-delay) both; }
+.bull-tail { transform-origin: 24px 46px; animation: bull-tail var(--reaction-duration) linear var(--reaction-delay) both; }
+.bull-drop-motion { animation: bull-drop var(--reaction-duration) linear var(--reaction-delay) both; }
+.bull-drop-steam path { animation: bull-drop-steam var(--reaction-duration) ease-out var(--reaction-delay) both; }
+.bluffer-still { display: none; }
+@keyframes bull-travel {
+  0% { opacity: 0; left: var(--reaction-from-x); top: var(--reaction-from-y); animation-timing-function: cubic-bezier(.22,.1,.5,1); }
+  4% { opacity: 1; }
+  34%, 83% { opacity: 1; left: var(--bull-stop-x); top: var(--bull-stop-y); }
+  100% { opacity: 0; left: var(--bull-stop-x); top: var(--bull-stop-y); }
+}
+@keyframes bull-body {
+  0% { transform: translateY(2px) rotate(-3deg); }
+  5%, 16%, 27% { transform: translateY(-5px) rotate(3deg); }
+  11%, 22%, 32% { transform: translateY(2px) rotate(-3deg); }
+  35% { transform: scale(1.07,.94) rotate(3deg); }
+  39% { transform: scale(.98,1.02); }
+  43% { transform: scale(1.025,.965); }
+  47%, 57% { opacity: 1; transform: none; }
+  69%, 100% { opacity: 0; transform: translateX(7px); }
+}
+@keyframes bull-tail {
+  0%, 34% { transform: rotate(0); }
+  39%, 44% { transform: rotate(31deg); }
+  50%, 100% { transform: rotate(-5deg); }
+}
+@keyframes bull-drop {
+  0%, 40% { opacity: 0; transform: translate(13px, 9px) scale(.25); }
+  41% { opacity: 1; transform: translate(13px, 9px) scale(.39); animation-timing-function: cubic-bezier(.55,.04,.9,.8); }
+  48% { opacity: 1; transform: translate(-4px, 46px) scale(1.16,.76); }
+  51% { transform: translate(-4px, 43px) scale(.91,1.10); }
+  56%, 83% { opacity: 1; transform: translate(-4px, 46px) scale(1); }
+  100% { opacity: 0; transform: translate(-4px, 46px) scale(1); }
+}
+@keyframes bull-drop-steam {
+  0%, 50% { opacity: 0; transform: translateY(5px); }
+  62% { opacity: .86; }
+  86%, 100% { opacity: 0; transform: translateY(-10px); }
+}
+
+.egg-impact { width: 92px; height: 92px; }
+.egg-impact > svg { overflow: visible; filter: drop-shadow(0 1px 1px #28180870); }
+.egg-residue, .egg-shell, .egg-drip { animation-delay: var(--directed-impact-at); animation-fill-mode: both; }
+.egg-residue { transform-origin: 50px 51px; animation: egg-smear var(--directed-impact-life) linear var(--directed-impact-at) both; }
+.egg-shell { transform-box: fill-box; transform-origin: center; animation: egg-shell-scatter 460ms ease-out var(--directed-impact-at) both; }
+.egg-shell-left { --chip-x: -28px; --chip-y: -14px; --chip-spin: -132deg; }
+.egg-shell-right { --chip-x: 25px; --chip-y: -12px; --chip-spin: 157deg; }
+.egg-shell-top { --chip-x: 11px; --chip-y: -25px; --chip-spin: -82deg; }
+.egg-drip { animation: egg-drip var(--directed-impact-life) ease-in var(--directed-impact-at) both; }
+@keyframes egg-smear {
+  0% { opacity: .85; transform: scale(.49,.26); animation-timing-function: cubic-bezier(.13,.72,.32,1); }
+  7% { opacity: 1; transform: scale(1.1,.93); }
+  17% { opacity: 1; transform: translateY(1px) scale(1); }
+  66% { opacity: .94; transform: translateY(5px) scale(.97,1.08); }
+  100% { opacity: 0; transform: translateY(15px) scale(.91,1.17); }
+}
+@keyframes egg-shell-scatter {
+  0% { opacity: 1; transform: none; }
+  35% { opacity: 1; transform: translate(var(--chip-x),var(--chip-y)) rotate(var(--chip-spin)); }
+  78% { opacity: .75; transform: translate(calc(var(--chip-x) * 1.25),8px) rotate(calc(var(--chip-spin) * 1.35)); }
+  100% { opacity: 0; transform: translate(calc(var(--chip-x) * 1.28),5px) rotate(calc(var(--chip-spin) * 1.5)); }
+}
+@keyframes egg-drip {
+  0%, 25% { opacity: 0; transform: none; }
+  42% { opacity: .9; }
+  100% { opacity: 0; transform: translate(1px,16px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bluffer-still { display: block; }
+  .egg-residue { animation-name: reaction-caption; }
+  .egg-shell, .egg-drip { display: none; }
+}
