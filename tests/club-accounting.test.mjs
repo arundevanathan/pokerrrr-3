@@ -113,3 +113,24 @@ test('midweek early closure keeps the next Monday boundary through year-end', ()
     { start: wednesday, end: monday }, { start: monday, end: at('2027-01-11T06:00:00') }
   ]);
 });
+
+test('a replacement with the same game code and balances invalidates a preview', async () => {
+  const f = fixture(game('FIRST', OPENING_WEEK + 1));
+  const plan = await f.run(next, preview(false));
+  f.entries.set('session:FIRST', game('FIRST', OPENING_WEEK + 2));
+  await assert.rejects(f.run(next, confirm(plan.id, false)), { status: 409 });
+});
+
+test('a disabled receiving account cannot silently route payment to Dunzo', async () => {
+  const f = fixture(game('FIRST', OPENING_WEEK + 1, [3000, 0, -3000]));
+  const store = {
+    async get() {},
+    async list({ prefix }) {
+      const first = f.entries.get('session:FIRST');
+      return prefix === 'session:' ? new Map([['session:FIRST', {
+        ...first, players: first.players.filter(p => p.id !== 'i')
+      }]]) : new Map();
+    }
+  };
+  await assert.rejects(clubAccounting(store, [admin, member], member, preview(false), next), /Ishita account/);
+});

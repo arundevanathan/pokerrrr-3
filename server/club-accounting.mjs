@@ -1,7 +1,6 @@
-import { accountingView, OPENING_WEEK } from '../lib/club-accounting.mjs';
+import { accountingView, OPENING_WEEK, SETTLEMENT_PREFIX } from '../lib/club-accounting.mjs';
 import { TableError, TableService } from './table-service.mjs';
 
-const PREFIX = 'club-settlement:';
 
 async function previewId(preview) {
   // Omit live clock time. A changed week, total or instruction requires a new confirmation.
@@ -13,7 +12,7 @@ async function settlements(storage) {
   const records = [];
   let startAfter;
   for (;;) {
-    const page = await storage.list({ prefix: PREFIX, limit: 128, ...(startAfter && { startAfter }) });
+    const page = await storage.list({ prefix: SETTLEMENT_PREFIX, limit: 128, ...(startAfter && { startAfter }) });
     records.push(...page.values());
     if (page.size < 128) return records;
     startAfter = [...page.keys()].at(-1);
@@ -28,7 +27,7 @@ export async function clubAccounting(storage, roster, player, action = { type: '
       if (!canUndo) throw new TableError('Only the club administrator can undo a settlement', 403);
       const latest = history.filter(s => !s.reversedAt).sort((a, b) => b.end - a.end)[0];
       if (!latest || latest.id !== action.id) throw new TableError('Only the latest paid settlement can be undone', 409);
-      await tx.put(PREFIX + latest.id, { ...latest, reversedAt: now, reversedBy: player.name, reversedById: player.id });
+      await tx.put(SETTLEMENT_PREFIX + latest.id, { ...latest, reversedAt: now, reversedBy: player.name, reversedById: player.id });
       return { ok: true };
     }
     const activeCode = await tx.get('active');
@@ -63,14 +62,14 @@ export async function clubAccounting(storage, roster, player, action = { type: '
     const settlement = {
       ...preview,
       end,
-      weeks: preview.weeks.map(week => week.current ? { ...week, end, current: false } : week),
+      weeks: preview.weeks.map(week => ({ ...week, end: week.current ? end : week.end, current: false, paid: true })),
       id,
       previewId: id,
       paidAt: now,
       paidBy: player.name,
       paidById: player.id
     };
-    await tx.put(PREFIX + id, settlement);
+    await tx.put(SETTLEMENT_PREFIX + id, settlement);
     return { settlement };
   }
   // ClubTable serializes requests and game alarms. The transaction makes the
