@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { pathToFileURL } from 'node:url';
 import { commandEnvelope } from '../lib/protocol/poker.mjs';
+import { OPENING_WEEK } from '../lib/club-accounting.mjs';
 import { historyPlayerKey, indiaDate } from '../lib/game-history.mjs';
 import { testPlayers } from './player-fixtures.mjs';
 const request = async (url, options = {}) => {
@@ -35,7 +36,7 @@ export async function runApiSuite(base, restart, environment = 'staging') {
   localTarget(base);
   const [host, friend, observer] = testPlayers.map(p => p.id),
     cookies = new Map();
-  for (const path of ['/api/history', '/api/hand-history?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
+  for (const path of ['/api/club-accounting', '/api/history', '/api/hand-history?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
     const deniedHistory = await request(new URL(path, base));
     assert.equal(deniedHistory.status, 401);
     await deniedHistory.arrayBuffer();
@@ -498,6 +499,38 @@ export async function runApiSuite(base, restart, environment = 'staging') {
         assert.equal(body.demo, true);
         if (endpoint === 'history') assert.equal(body.games.length, 0);
       }
+    }
+    if (room.createdAt >= OPENING_WEEK) {
+      const accountingUrl = new URL('/api/club-accounting', base);
+      async function accounting(action, expected = 200) {
+        const response = await request(accountingUrl, action ? {
+          method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(action)
+        } : { headers });
+        const body = await response.json();
+        assert.equal(response.status, expected, JSON.stringify(body));
+        return body;
+      }
+      const board = await accounting();
+      assert.equal(board.weekly.flatMap(week => week.totals).length, settled.totals.length);
+      assert.equal(board.history.length, 0);
+      if (environment === 'staging') {
+        assert.equal(board.sample.weekly.length, 4);
+        assert.equal(board.sample.monthly.weeks.length, 4);
+        assert.ok(board.roster.every(player => !player.id.startsWith('sample-')));
+        await accounting({ type: 'confirm', includeCurrent: true, id: 'sample-current' }, 409);
+        assert.equal((await accounting()).history.length, 0);
+      } else {
+        assert.equal(Object.hasOwn(board, 'sample'), false);
+      }
+      const options = { includeCurrent: true };
+      const plan = await accounting({ type: 'preview', ...options });
+      assert.equal(plan.gameCount, 1);
+      const confirm = { type: 'confirm', id: plan.id, ...options };
+      const paid = await accounting(confirm);
+      assert.deepEqual(await accounting(confirm), paid);
+      assert.equal((await accounting()).monthly.totals.length, 0);
+      await accounting({ type: 'undo', id: paid.settlement.id }, 403);
+      console.log('Verified leaderboard and member settlement confirmation against the Worker.');
     }
     console.log('Verified authenticated game history, inclusive date-range suggestions, reconciliation and demo isolation.');
     for (const message of liveHost.messages) assert.ok(!JSON.stringify(message).includes(friend));
