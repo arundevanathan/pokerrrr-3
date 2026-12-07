@@ -22,6 +22,7 @@ import { reactionsEnabled, RIVER_KING_SPLASH_DELAY_MS } from '../lib/reactions.m
 import { newRoom, command, startHand, act, legal, view, resolveAlias, tick, shortcutRaiseTo } from '../lib/client/practice.mjs';
 import { PokerClient, type Connection } from '../lib/client/poker-client';
 import { isBet } from '../lib/protocol/poker.mjs';
+import { ClubLeaderboard } from './club-leaderboard';
 import { GameHistory } from './game-history';
 import { PlayerLobby, PinSettings } from './player-lobby';
 import { showTestTools } from '../lib/client/environment';
@@ -819,6 +820,8 @@ export default function Home() {
 
       <PlayerLobby player={player} players={players} activeGame={lobby.activeGame} loading={authLoading} busy={busy} error={error} onLogin={login} onOpen={openTable} onPractice={showTestTools ? practice : undefined} onRetry={retryLastAction} hasPending={transport.current?.hasPending() || false} />
 
+      {player && <ClubLeaderboard key={player.id} playerId={player.id} refreshKey={lobby.activeGame?.code || ''} />}
+
       {player && <GameHistory key={player.id} refreshKey={lobby.activeGame?.code || ''} />}
 
 
@@ -1365,3 +1368,4 @@ export default function Home() {
 
   </div>;
 }
+

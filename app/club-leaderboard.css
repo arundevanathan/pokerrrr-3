@@ -1,0 +1,49 @@
+.club-leaderboard .accounting-controls {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.club-leaderboard select {
+  max-width: min(100%, 26rem);
+}
+.club-leaderboard .history-table-scroll td,
+.club-leaderboard .history-table-scroll th {
+  white-space: nowrap;
+}
+.club-leaderboard .accounting-self th {
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.accounting-won { color: #63d6a0; }
+.accounting-lost { color: #ff9c9c; }
+.accounting-payments {
+  list-style: none;
+  padding: 0;
+}
+.accounting-payments li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.3rem 0;
+}
+.club-leaderboard .modal .accounting-confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.club-leaderboard .accounting-confirm input { width: auto; }
+.accounting-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  margin-right: 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+.club-leaderboard .history-table-scroll .accounting-total {
+  position: sticky;
+  right: 0;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+}
