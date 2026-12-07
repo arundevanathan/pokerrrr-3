@@ -52,4 +52,3 @@ export async function routeClubRequest(request: Request, env: Cloudflare.Env, co
   }, 503);
   return env.CLUB_TABLE.get(env.CLUB_TABLE.idFromName('dunzo-club')).fetch(request);
 }
-

@@ -539,4 +539,3 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
     });
   }
 }
-

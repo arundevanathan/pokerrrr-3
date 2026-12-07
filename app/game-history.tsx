@@ -400,4 +400,3 @@ function download(file: File) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-

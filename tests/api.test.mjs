@@ -564,4 +564,3 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!process.env.POKER_TEST_URL) throw new Error('Set POKER_TEST_URL for a disposable local server seeded with tests/player-fixtures.mjs.');
   await runApiSuite(process.env.POKER_TEST_URL);
 }
-
