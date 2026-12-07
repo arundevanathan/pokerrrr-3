@@ -77,7 +77,7 @@ function Trident() { return <svg viewBox="0 0 100 50" fill="none" aria-hidden="t
 const caption = (text: string) => <b className="directed-reaction-caption">{text}</b>;
 export function BlufferAnimation() { return <>
   <div className="directed-flight bull-flight"><BullIcon /></div>
-  <div className="reaction-at-target directed-impact bluffer-still"><Turd /></div>{caption('BLUFFER')}
+  <div className="reaction-at-target directed-impact bluffer-still"><Turd /></div>{caption('BULLSHIT')}
 </>; }
 export function EggAnimation() { return <>
   <div className="directed-flight egg-flight"><EggIcon /></div>
