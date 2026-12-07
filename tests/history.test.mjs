@@ -260,7 +260,7 @@ test('staging reset replaces all closed history once, preserving active play and
   const roster = ['Dunzo', 'Ishita', 'Varun', 'Doshi', 'Panda', 'Saboo', 'Roongta'].map((name, i) => ({id: `current-${i}`, name}));
   let values = new Map([
     ['session:OLD', {code: 'OLD'}], ['room:OLD', {phase: 'closed'}],
-    ['hand:OLD:0001', {}], ['command:old', {code: 'OLD'}],
+    ['club-settlement:old', {end: now}], ['hand:OLD:0001', {}], ['command:old', {code: 'OLD'}],
     ['active', 'LIVE'], ['room:LIVE', {phase: 'playing'}],
     ['hand:LIVE:0001', {private: true}], ['command:live', {code: 'LIVE'}], ['other-setting', 7]
   ]);
@@ -284,6 +284,7 @@ test('staging reset replaces all closed history once, preserving active play and
   assert.equal(result.removedGames, 151);
   assert.equal(result.seededGames, 4);
   assert.equal(values.has('room:OLD'), false);
+  assert.equal(values.has('club-settlement:old'), false);
   assert.equal(values.has('hand:OLD:0001'), false);
   assert.equal(values.has('command:old'), false);
   for (const key of ['active', 'room:LIVE', 'hand:LIVE:0001', 'command:live', 'other-setting']) assert.deepEqual(values.get(key), before.get(key));
