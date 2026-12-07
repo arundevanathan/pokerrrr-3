@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TableService, nextDeadline } from '../server/table-service.mjs';
 import { commandEnvelope, parseCommand } from '../lib/protocol/poker.mjs';
+import { pokerStarsExport } from '../lib/pokerstars-export.mjs';
 class MemoryStorage {
   values = new Map();
   alarm = null;
@@ -439,6 +440,7 @@ test('completed hands archive starting stacks, private dealt cards and timestamp
   assert.deepEqual(raw.handAudit.players.map(player => player.seat), [0, 1, 2]);
   assert.equal(raw.handAudit.startedAt, startedAt);
   assert.deepEqual(raw.handAudit.blinds.map(blind => blind.amount), [5, 10]);
+  assert.deepEqual(raw.handAudit.blinds.map(blind => blind.at), [startedAt, startedAt]);
   for (const player of raw.handAudit.players) {
     assert.deepEqual(player.holeCards, raw.players.find(seat => seat.id === player.playerId).cards);
   }
@@ -495,6 +497,23 @@ test('hand data selects all completed club games by checkbox or India date', asy
   assert.deepEqual(await service.handData({ from: '2026-11-19', to: '2026-11-19' }, 'viewer'), []);
   await assert.rejects(service.handData({ codes: ['CDE234'] }), /unavailable/i);
   await assert.rejects(service.handData({ codes: ['ABC234'], from: '2026-11-20' }, 'viewer'), /valid games/i);
+});
+
+test('game and date selection omit sat-out hands and use archived room blinds', async () => {
+  const storage = new MemoryStorage(), service = new TableService(storage);
+  const when = Date.parse('2026-11-20T10:00:00Z'), code = 'ABC234';
+  const players = [{playerId:'hero',name:'Hero',seat:0,startingStack:100,holeCards:[0,1]}, {playerId:'other',name:'Other',seat:1,startingStack:100,holeCards:[13,14]}];
+  const hand = {number:1,game:'NLH',board:[],pot:20,runCount:1,showdown:[],result:[{id:'hero',name:'Hero',wonAmount:20}],
+    audit:{startedAt:when,dealerSeat:0,players,blinds:[{type:'small_blind',playerId:'hero',amount:5},{type:'big_blind',playerId:'other',amount:10}],
+      actions:[{playerId:'hero',type:'call',street:'preflop',chipsAdded:5,streetTotal:10},{playerId:'other',type:'fold',street:'preflop',chipsAdded:0,streetTotal:10}]}};
+  await storage.put(`session:${code}`, {code,closedAt:when,completed:2,players:[]});
+  await storage.put(`room:${code}`, {settings:{sb:5,bb:10}});
+  await storage.put(`hand:${code}:0000000001`, hand);
+  await storage.put(`hand:${code}:0000000002`, {...hand,number:2,audit:{...hand.audit,players:[players[1],{...players[0],playerId:'third'}]}});
+  for (const selection of [{codes:[code]},{from:'2026-11-20',to:'2026-11-20'}]) {
+    const result = pokerStarsExport(await service.handData(selection), 'hero');
+    assert.equal(result.omitted, 1); assert.deepEqual(result.skipped, []); assert.match(result.text, /Dealt to Hero/);
+  }
 });
 
 test('alarm scheduling skips unchanged deadlines but re-arms consumed alarms', async () => {

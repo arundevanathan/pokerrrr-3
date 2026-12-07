@@ -192,7 +192,12 @@ export class TableService {
       if (records.size < 128) break;
       startAfter = [...records.keys()].at(-1);
     }
-    return { code, session, hands };
+    // The closed room retains the original, fixed table settings. Older hand
+    // audits may predate the per-hand nominal blind fields.
+    const room = await this.storage.get(`room:${code}`);
+    const settings = room?.settings || session?.settings;
+    const nominalBlinds = settings ? { sb: settings.sb, bb: settings.bb } : undefined;
+    return { code, session, hands, nominalBlinds };
   }
   async handData({ codes, from, to } = {}) {
     if (codes !== undefined) {

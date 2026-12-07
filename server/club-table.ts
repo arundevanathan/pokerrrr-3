@@ -11,6 +11,7 @@ import { presenceView } from '../lib/presence.mjs';
 import { reactionsEnabled, RIVER_KING_SPLASH_DELAY_MS } from '../lib/reactions.mjs';
 import { view } from '../lib/poker.mjs';
 import { handDataCsv } from '../lib/hand-history-export.mjs';
+import { pokerStarsExport } from '../lib/pokerstars-export.mjs';
 type Peer = {
   playerId: string;
   cookie: string;
@@ -138,15 +139,22 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           this.limit(`hand-history:${token}`, 20);
           const code = url.searchParams.get('code') || '';
           if (request.method === 'GET' && !/^[A-Z2-9]{6}$/.test(code)) throw new TableError('Choose a valid game', 400);
+          const selection = request.method === 'POST' ? await this.body(request) : null;
+          const format = selection?.format || url.searchParams.get('format') || 'csv';
+          if (!['csv', 'pokerstars'].includes(format)) throw new TableError('Unknown export format', 400);
           const archives = request.method === 'POST'
-            ? await this.service.handData(await this.body(request))
+            ? await this.service.handData(selection)
             : [await this.service.handHistory(code)];
-          const body = handDataCsv(archives, token);
+          const converted = format === 'pokerstars' ? pokerStarsExport(archives, token) : null;
+          if (converted?.skipped.length) throw new TableError(`Text export cannot safely convert ${converted.skipped.length} hand(s). ${converted.skipped.slice(0, 3).join('; ')}. Use CSV for the full selection.`, 422);
+          if (converted && !converted.text) throw new TableError('No hands you were dealt in were found in this selection.', 404);
+          const body = converted ? converted.text : handDataCsv(archives, token);
           if (!body.includes('\r\n')) throw new TableError('No exportable hands in this selection', 404);
           return new Response(body, {
             headers: {
-              'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition': 'attachment; filename="dunzo-club-hand-data.csv"',
+              'Content-Type': `${converted ? 'text/plain' : 'text/csv'}; charset=utf-8`,
+              'Content-Disposition': `attachment; filename="dunzo-club-hand-data.${converted ? 'txt' : 'csv'}"`,
+              ...(converted ? { 'X-Hands-Omitted': String(converted.omitted) } : {}),
               'Cache-Control': 'no-store, private',
               Vary: 'Cookie, Authorization'
             }

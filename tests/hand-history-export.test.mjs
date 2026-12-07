@@ -113,6 +113,32 @@ test('multi-game CSV preserves per-hand visibility and emits a single header', (
   assert.doesNotMatch(csv, /Qs Jh/);
 });
 
+test('CSV exports recorded UTC event times, leaving missing legacy times blank', () => {
+  const time = Date.UTC(2026, 10, 27, 18, 29, 59, 123);
+  const hand = {
+    number: 1, game: 'NLH', completedAt: time + 4000, showdown: [],
+    reveals: [{ playerId: host, name: 'Hero', cards: [0, 1], at: time + 2000 }],
+    rabbitHunt: { requestedBy: host, requestedAt: time + 3000, cards: [] },
+    audit: { startedAt: time, dealerSeat: 0, players: [
+      { playerId: host, name: 'Hero', seat: 0, startingStack: 1000, holeCards: [0, 1] },
+      { playerId: 'other', name: 'Other', seat: 1, startingStack: 1000, holeCards: [2, 3] }
+    ], blinds: [
+      { type: 'small_blind', playerId: host, amount: 5, at: time },
+      { type: 'big_blind', playerId: 'other', amount: 10 }
+    ], actions: [
+      { playerId: host, type: 'call', street: 'preflop', chipsAdded: 5, stackAfter: 990, at: time + 1000 },
+      { playerId: 'other', type: 'check', street: 'preflop', chipsAdded: 0, stackAfter: 990 }
+    ] }
+  };
+  const rows = actionLogCsv({ code: 'ABC234', hands: [hand], viewerId: host }).split('\r\n').map(row => row.split(','));
+  assert.equal(rows[0][18], '"Action Timestamp (UTC)"');
+  assert.deepEqual(rows.slice(1).map(row => row[18]), [
+    '"2026-11-27T18:29:59.123Z"', '""', '"2026-11-27T18:30:00.123Z"', '""',
+    '"2026-11-27T18:30:01.123Z"', '"2026-11-27T18:30:02.123Z"'
+  ]);
+  assert.ok(rows.every(row => row.length === rows[0].length));
+});
+
 
 test('a nonparticipant sees every audited hand with public cards only', () => {
   const hand = {

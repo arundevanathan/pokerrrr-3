@@ -38,6 +38,7 @@ export function GameHistory({
     [selected, setSelected] = useState<any>(null),
     [exportOpen, setExportOpen] = useState(false),
     [exportMode, setExportMode] = useState<'games' | 'dates'>('games'),
+    [exportFormat, setExportFormat] = useState<'csv' | 'pokerstars'>('csv'),
     [exportGames, setExportGames] = useState<string[]>([]),
     [exportFrom, setExportFrom] = useState(() => currentSettlementWeek().from),
     [exportTo, setExportTo] = useState(() => currentSettlementWeek().to),
@@ -92,14 +93,16 @@ export function GameHistory({
       const response = await fetch('/api/hand-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(selection),
+        body: JSON.stringify({ ...selection, format: exportFormat }),
         cache: 'no-store'
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error || 'Could not export hand data');
       }
-      download(new File([await response.blob()], 'dunzo-club-hand-data.csv', { type: 'text/csv' }));
+      download(new File([await response.blob()], `dunzo-club-hand-data.${exportFormat === 'csv' ? 'csv' : 'txt'}`, { type: exportFormat === 'csv' ? 'text/csv' : 'text/plain' }));
+      const omitted = Number(response.headers.get('X-Hands-Omitted') || 0);
+      if (omitted > 0) setExportError(`${omitted} ${omitted === 1 ? 'hand was' : 'hands were'} omitted because you were not dealt in.`);
     } catch (error: any) {
       setExportError(error.message || 'Could not export hand data');
     } finally {
@@ -124,6 +127,12 @@ export function GameHistory({
         <button className="modal-close icon-button" aria-label="Close export" disabled={exporting} onClick={() => setExportOpen(false)}>×</button>
         <h2 id="export-heading">Export Data</h2>
         <form onSubmit={exportHands}>
+          <fieldset className="hand-export-options" disabled={exporting}>
+            <legend>Download format</legend>
+            <label><input type="radio" name="export-format" checked={exportFormat === 'csv'} onChange={() => setExportFormat('csv')} /> Excel CSV</label>
+            <label><input type="radio" name="export-format" checked={exportFormat === 'pokerstars'} onChange={() => setExportFormat('pokerstars')} /> PokerStars-style text</label>
+          </fieldset>
+          {exportFormat === 'pokerstars' && <p className="settlement-note">Text conversion is experimental. Some hands cannot yet be converted; use CSV for a complete export. Omaha import support varies by solver.</p>}
           <fieldset className="hand-export-options" disabled={exporting}>
             <legend>Choose how to select games</legend>
             <label><input type="radio" name="export-mode" checked={exportMode === 'games'} onChange={() => setExportMode('games')} /> Select games</label>
@@ -153,7 +162,7 @@ export function GameHistory({
           <p className="settlement-note">Includes all selected games. Your own hole cards appear only in hands you played; other cards appear only if publicly shown at showdown or voluntarily revealed.</p>
           {exportError && <p className="error" role="alert">{exportError}</p>}
           <button className="primary full" disabled={exporting || (exportMode === 'games' ? !exportGames.length : !exportFrom || !exportTo)}>
-            {exporting ? 'Preparing export…' : 'Download CSV'}
+            {exporting ? 'Preparing export…' : `Download ${exportFormat === 'csv' ? 'CSV' : 'text'}`}
           </button>
         </form>
       </section>
