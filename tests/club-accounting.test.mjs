@@ -134,3 +134,26 @@ test('a disabled receiving account cannot silently route payment to Dunzo', asyn
   };
   await assert.rejects(clubAccounting(store, [admin, member], member, preview(false), next), /Ishita account/);
 });
+
+test('sample leaderboard is staging-only, covers four weeks and reconciles separately', async () => {
+  const { sampleClubAccounting } = await import('../lib/club-accounting-sample.mjs');
+  for (const env of ['production', 'local', 'unexpected', undefined]) assert.equal(sampleClubAccounting(env), undefined);
+  const sample = sampleClubAccounting('staging', OPENING_WEEK + 60000);
+  assert.deepEqual(sample.weekly.map(w => w.current), [true, false, false, false]);
+  assert.equal(sample.monthly.weeks.length, 4);
+  assert.equal(sample.history.length, 0);
+  assert.equal(sample.canUndo, false);
+  for (const week of sample.weekly) {
+    assert.ok(week.gameCount > 0);
+    assert.equal(week.totals.reduce((sum, p) => sum + p.net, 0), 0);
+    assert.ok(week.totals.every(p => p.id.startsWith('sample-')));
+  }
+  for (const [scope, preview] of Object.entries(sample.previews)) {
+    assert.equal(preview.weeks.length, scope === 'current' ? 4 : 3);
+    for (const entry of preview.totals) {
+      const incoming = preview.payments.filter(p => p.to === entry.id).reduce((sum, p) => sum + p.amount, 0);
+      const outgoing = preview.payments.filter(p => p.from === entry.id).reduce((sum, p) => sum + p.amount, 0);
+      assert.equal(incoming - outgoing, entry.net);
+    }
+  }
+});

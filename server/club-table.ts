@@ -1,3 +1,4 @@
+import { sampleClubAccounting } from '../lib/club-accounting-sample.mjs';
 import { clubAccounting } from './club-accounting.mjs';
 import { resetStagingHistory } from '../lib/staging-history.mjs';
 import { historyPlayerKey, historyViewerKey } from '../lib/game-history.mjs';
@@ -123,7 +124,11 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         const token = player.id;
         if (url.pathname === '/api/club-accounting') {
           this.limit(`club-accounting:${token}`, 60);
-          if (request.method === 'GET') return json(await clubAccounting(this.ctx.storage, this.auth.players(), player));
+          if (request.method === 'GET') {
+            const live = await clubAccounting(this.ctx.storage, this.auth.players(), player);
+            const sample = sampleClubAccounting(this.env.APP_ENV);
+            return json(sample ? { ...live, sample } : live);
+          }
           if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
           const action = await this.body(request);
           if (!['preview', 'confirm', 'undo'].includes(action?.type)) throw new TableError('Invalid settlement action');

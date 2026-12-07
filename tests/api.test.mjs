@@ -513,6 +513,15 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       const board = await accounting();
       assert.equal(board.weekly.flatMap(week => week.totals).length, settled.totals.length);
       assert.equal(board.history.length, 0);
+      if (environment === 'staging') {
+        assert.equal(board.sample.weekly.length, 4);
+        assert.equal(board.sample.monthly.weeks.length, 4);
+        assert.ok(board.roster.every(player => !player.id.startsWith('sample-')));
+        await accounting({ type: 'confirm', includeCurrent: true, id: 'sample-current' }, 409);
+        assert.equal((await accounting()).history.length, 0);
+      } else {
+        assert.equal(Object.hasOwn(board, 'sample'), false);
+      }
       const options = { includeCurrent: true };
       const plan = await accounting({ type: 'preview', ...options });
       assert.equal(plan.gameCount, 1);

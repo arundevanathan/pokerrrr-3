@@ -187,7 +187,7 @@ export function GameHistory({
           setExportError('');
           setExportOpen(true);
         }}>Export Data</button>}
-        <button className="secondary" onClick={() => setOpen(true)}>Date-range Calculator</button>
+        <button className="secondary" onClick={() => setOpen(true)}>Custom dates</button>
       </div>
     </div>
 
@@ -312,7 +312,7 @@ export function GameHistory({
           clearSettlement();
           setOpen(false);
         }}>×</button>
-        <h2 id="settle-heading">Date-range Calculator{demo ? ' · Simulated' : ''}</h2>
+        <h2 id="settle-heading">Custom dates{demo ? ' · Simulated' : ''}</h2>
         <form onSubmit={settle}>
           <div className="field-row">
             <label>From<input type="date" value={from} max={to} required onChange={e => {
@@ -328,7 +328,7 @@ export function GameHistory({
                 {to && settlementDate(to)}
               </small></label>
           </div>
-          <p className="settlement-note">Includes every game completed on these dates in India time, including games already paid. Use Leaderboard → Monthly for outstanding balances.</p>
+          <p className="settlement-note">Includes every game completed on these dates in India time, including games already paid. Use Settle up in the Leaderboard for outstanding balances.</p>
           <button className="primary full" disabled={calculating}>
             {calculating ? 'Calculating…' : 'Calculate'}
           </button>

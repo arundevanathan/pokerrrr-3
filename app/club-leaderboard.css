@@ -32,15 +32,14 @@
   gap: 0.5rem;
 }
 .club-leaderboard .accounting-confirm input { width: auto; }
-.accounting-avatar {
-  display: inline-grid;
-  place-items: center;
-  width: 1.65rem;
-  height: 1.65rem;
-  margin-right: 0.45rem;
-  border: 1px solid var(--line);
-  border-radius: 50%;
+.club-leaderboard .accounting-sample {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.75rem;
+  margin: 0.5rem 0;
 }
+.club-leaderboard .accounting-sample small { font-weight: 700; }
 .club-leaderboard .history-table-scroll .accounting-total {
   position: sticky;
   right: 0;

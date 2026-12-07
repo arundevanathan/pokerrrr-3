@@ -25,6 +25,9 @@ type Leaderboard = {
   canUndo: boolean;
 };
 
+type Sample = Leaderboard & { previews: { completed: Preview; current: Preview } };
+type AccountingData = Leaderboard & { sample?: Sample };
+
 const day = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric'
 });
@@ -71,7 +74,7 @@ function Payments({ payments }: { payments: Payment[] }) {
 }
 
 export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; refreshKey: string }) {
-  const [data, setData] = useState<Leaderboard | null>(null);
+  const [data, setData] = useState<AccountingData | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'weekly' | 'monthly'>('weekly');
   const [weekIndex, setWeekIndex] = useState(0);
@@ -84,6 +87,9 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState('');
+  const [showSample, setShowSample] = useState(false);
+  const sample = showSample ? data?.sample : undefined;
+  const view = sample || data;
 
   useEffect(() => {
     let controller: AbortController | undefined;
@@ -91,7 +97,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
       controller?.abort();
       const next = new AbortController();
       controller = next;
-      void accounting<Leaderboard>(undefined, next.signal).then(body => {
+      void accounting<AccountingData>(undefined, next.signal).then(body => {
         if (!next.signal.aborted) {
           setData(body);
           setError('');
@@ -116,7 +122,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
   }, [refreshKey, refresh]);
 
   useEffect(() => {
-    if (!settling) return;
+    if (!settling || sample) return;
     const controller = new AbortController();
     void accounting<Preview & { error?: string }>({ type: 'preview', includeCurrent }, controller.signal).then(result => {
       if (controller.signal.aborted) return;
@@ -126,7 +132,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
       if (!controller.signal.aborted) setSettleError(reason instanceof Error ? reason.message : 'Could not load settlement.');
     });
     return () => controller.abort();
-  }, [settling, includeCurrent, refresh]);
+  }, [settling, includeCurrent, refresh, Boolean(sample)]);
 
   function resetPreview() {
     setPreview(null);
@@ -135,6 +141,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
   }
 
   async function changeSettlement(type: 'confirm' | 'undo', id: string) {
+    if (sample) return;
     setBusy(true);
     setSettleError('');
     setNotice('');
@@ -154,9 +161,10 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
     }
   }
 
-  const week = data?.weekly[weekIndex];
-  const paid = data?.history.find(item => item.id === cycleId);
-  const cycle = paid || data?.monthly;
+  const week = view?.weekly[weekIndex];
+  const paid = view?.history.find(item => item.id === cycleId);
+  const cycle = paid || view?.monthly;
+  const visiblePreview = sample ? sample.previews[includeCurrent ? 'current' : 'completed'] : preview;
   const weeks = tab === 'weekly' ? [] : cycle?.weeks || [];
   const totals = tab === 'weekly' ? week?.totals : cycle?.totals;
 
@@ -171,31 +179,41 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
     {error && <p className="error" role="alert">{error} <button className="text-button" onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
     {!data && !error && <p role="status">Loading leaderboard…</p>}
     {notice && <p role="status">{notice}</p>}
-    {data && <>
+    {data?.sample && <div className="accounting-sample">
+      <button className="text-button" type="button" aria-pressed={Boolean(sample)} disabled={busy}
+        onClick={() => {
+          setShowSample(!sample); setWeekIndex(0); setCycleId(''); setSettling(false); setNotice(''); resetPreview();
+        }}>
+        {sample ? 'Back to staging results' : 'Show sample results'}
+      </button>
+      {sample && <small role="status">Sample data · 4 weeks · Read-only</small>}
+    </div>}
+    {view && <>
       <div className="history-toolbar accounting-controls">
         {tab === 'weekly' ? <>
           <select aria-label="Leaderboard week" value={weekIndex} onChange={event => setWeekIndex(Number(event.target.value))}>
             <option value={0}>This week</option><option value={1}>Last week</option><option value={2}>2 weeks ago</option>
+            {sample && <option value={3}>3 weeks ago</option>}
           </select>
           {week && <small>{instant.format(week.start)} – {instant.format(week.end)} IST{week.pending && !week.current ? ' · Game in progress' : ''}</small>}
         </> : <>
           <label>Cycle <select value={paid?.id || ''} onChange={event => { setCycleId(event.target.value); setSettleError(''); }}>
-            <option value="">Open · {day.format(data.monthly.start)}</option>
-            {data.history.map(item => <option key={item.id} value={item.id}>Paid · {instant.format(item.start)} – {instant.format(item.end)}</option>)}
+            <option value="">Open · {day.format(view.monthly.start)}</option>
+            {view.history.map(item => <option key={item.id} value={item.id}>Paid · {instant.format(item.start)} – {instant.format(item.end)}</option>)}
           </select></label>
-          {!paid && <button className="secondary" onClick={() => { resetPreview(); setIncludeCurrent(false); setSettling(true); }}>Settlement</button>}
         </>}
+        {(tab === 'weekly' || !paid) && <button className="secondary" onClick={() => { resetPreview(); setIncludeCurrent(false); setSettling(true); }}>Settle up</button>}
       </div>
-      {(!weeks.length && tab === 'monthly') ? <p>The first cycle starts {instant.format(data.monthly.start)} IST.</p> : <div className="history-table-scroll">
+      {(!weeks.length && tab === 'monthly') ? <p>The first cycle starts {instant.format(view.monthly.start)} IST.</p> : <div className="history-table-scroll">
         <table>
           <thead><tr><th scope="col">Player</th>{weeks.map(item =>
             <th scope="col" key={item.start} title={`${instant.format(item.start)} – ${instant.format(item.end)} IST`}>
               {day.format(item.start)}{item.current ? ' · Active' : item.pending ? ' · Pending' : ''}
             </th>
           )}<th scope="col" className="accounting-total">Total</th></tr></thead>
-          <tbody>{rows(totals || [], data.roster).map(p =>
+          <tbody>{rows(totals || [], view.roster).map(p =>
             <tr key={p.id} className={p.id === playerId ? 'accounting-self' : undefined}>
-              <th scope="row"><span className="accounting-avatar" aria-hidden="true">{p.name.trim().charAt(0).toUpperCase()}</span>{p.name}</th>
+              <th scope="row">{p.name}</th>
               {weeks.map(item => <td key={item.start}><Net value={item.totals.find(total => total.id === p.id)?.net || 0} /></td>)}
               <td className="accounting-total"><Net value={p.net} /></td>
             </tr>
@@ -205,7 +223,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
       {tab === 'monthly' && paid && <div className="accounting-details">
         <p>Marked paid by {paid.paidBy} on {instant.format(paid.paidAt)} IST.</p>
         <Payments payments={paid.payments} />
-        {data.canUndo && paid.id === data.history[0]?.id && <button className="secondary" disabled={busy}
+        {view.canUndo && paid.id === view.history[0]?.id && <button className="secondary" disabled={busy}
           onClick={() => { if (window.confirm('Reopen this settlement? This changes the recorded status of the payments.')) void changeSettlement('undo', paid.id); }}>
           Undo Mark Paid
         </button>}
@@ -215,23 +233,26 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
     {settling && <div className="modal-backdrop">
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="accounting-heading">
         <button className="modal-close icon-button" aria-label="Close settlement" disabled={busy} onClick={() => setSettling(false)}>×</button>
-        <h2 id="accounting-heading">Settlement</h2>
+        <h2 id="accounting-heading">Settle up</h2>
+        {sample && <p role="status">Sample payments only. Nothing can be marked paid in this preview.</p>}
         <label>Include <select autoFocus value={includeCurrent ? 'current' : 'completed'} disabled={busy}
           onChange={event => { resetPreview(); setIncludeCurrent(event.target.value === 'current'); }}>
           <option value="completed">Completed weeks only</option><option value="current">Include current week</option>
         </select></label>
         {settleError && <p role="status">{settleError} <button className="text-button" disabled={busy} onClick={() => { resetPreview(); setRefresh(value => value + 1); }}>Refresh preview</button></p>}
-        {!preview && !settleError && <p role="status">Calculating settlement…</p>}
-        {preview && <>
-          <p>{instant.format(preview.start)} – {preview.end === null ? 'time of confirmation' : instant.format(preview.end)} IST</p>
-          <p>{preview.end === null ? 'Confirmation closes the current week and starts the next one.' : 'Results from later weeks stay outstanding.'}</p>
-          <Payments payments={preview.payments} />
+        {!visiblePreview && !settleError && <p role="status">Calculating settlement…</p>}
+        {visiblePreview && <>
+          <p>{instant.format(visiblePreview.start)} IST – {visiblePreview.end === null ? (sample ? 'current week' : 'time of confirmation') : instant.format(visiblePreview.end) + ' IST'}</p>
+          {!sample && <p>{visiblePreview.end === null ? 'Confirmation closes the current week and starts the next one.' : 'Results from later weeks stay outstanding.'}</p>}
+          <Payments payments={visiblePreview.payments} />
+          {!sample && <>
           <label className="accounting-confirm"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />
-            {preview.payments.length ? 'All displayed payments have been completed.' : 'Close this cycle with no transfers.'}
+            {visiblePreview.payments.length ? 'All displayed payments have been completed.' : 'Close this cycle with no transfers.'}
           </label>
-          <button className="primary full" disabled={!confirmed || busy} onClick={() => void changeSettlement('confirm', preview.id)}>
+          <button className="primary full" disabled={!confirmed || busy} onClick={() => void changeSettlement('confirm', visiblePreview.id)}>
             {busy ? 'Saving…' : 'Mark Paid'}
           </button>
+          </>}
         </>}
       </section>
     </div>}
