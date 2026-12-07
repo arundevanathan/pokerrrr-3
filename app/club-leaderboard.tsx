@@ -87,7 +87,8 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
   const [busy, setBusy] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [notice, setNotice] = useState('');
-  const [showSample, setShowSample] = useState(false);
+  // Staging opens with the clearly labeled fixture; production never receives it.
+  const [showSample, setShowSample] = useState(true);
   const sample = showSample ? data?.sample : undefined;
   const view = sample || data;
 
@@ -184,7 +185,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
         onClick={() => {
           setShowSample(!sample); setWeekIndex(0); setCycleId(''); setSettling(false); setNotice(''); resetPreview();
         }}>
-        {sample ? 'Back to staging results' : 'Show sample results'}
+        {sample ? 'Show actual staging results' : 'Show sample results'}
       </button>
       {sample && <small role="status">Sample data · 4 weeks · Read-only</small>}
     </div>}
@@ -202,7 +203,7 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
             {view.history.map(item => <option key={item.id} value={item.id}>Paid · {instant.format(item.start)} – {instant.format(item.end)}</option>)}
           </select></label>
         </>}
-        {(tab === 'weekly' || !paid) && <button className="secondary" onClick={() => { resetPreview(); setIncludeCurrent(false); setSettling(true); }}>Settle up</button>}
+        {tab === 'monthly' && !paid && <button className="secondary" onClick={() => { resetPreview(); setIncludeCurrent(false); setSettling(true); }}>Settle up</button>}
       </div>
       {(!weeks.length && tab === 'monthly') ? <p>The first cycle starts {instant.format(view.monthly.start)} IST.</p> : <div className="history-table-scroll">
         <table>

@@ -5,12 +5,10 @@ import { reactionsEnabled } from '../lib/reactions.mjs';
 import { useSocial } from '../lib/client/use-social';
 import { ChatDrawer } from './table-chat';
 import { showTestTools } from '../lib/client/environment';
-import { settlementImage } from '../lib/client/settlement-image';
-import { currentSettlementWeek, settlementDate } from '../lib/game-history.mjs';
+import { currentSettlementWeek } from '../lib/game-history.mjs';
 const fmt = (n: number) => new Intl.NumberFormat('en-IN', {
   signDisplay: 'exceptZero'
 }).format(n);
-const unsigned = (n: number) => new Intl.NumberFormat('en-IN').format(n);
 const date = (time: number) => new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata',
   dateStyle: 'medium',
@@ -35,8 +33,7 @@ export function GameHistory({
     [loading, setLoading] = useState(true),
     [error, setError] = useState('');
   const [demo, setDemo] = useState(false),
-    [demoAvailable, setDemoAvailable] = useState(false),
-    [open, setOpen] = useState(false);
+    [demoAvailable, setDemoAvailable] = useState(false);
   const [viewerKey, setViewerKey] = useState<string | null>(null),
     [selected, setSelected] = useState<any>(null),
     [exportOpen, setExportOpen] = useState(false),
@@ -45,18 +42,9 @@ export function GameHistory({
     [exportFrom, setExportFrom] = useState(() => currentSettlementWeek().from),
     [exportTo, setExportTo] = useState(() => currentSettlementWeek().to),
     [exporting, setExporting] = useState(false),
-    [exportError, setExportError] = useState(''),
-    [shareStatus, setShareStatus] = useState(''),
-    [sharing, setSharing] = useState(false),
-    [shareFile, setShareFile] = useState<File | null>(null);
-  const [from, setFrom] = useState(() => currentSettlementWeek().from),
-    [to, setTo] = useState(() => currentSettlementWeek().to),
-    [result, setResult] = useState<any>(null),
-    [calculating, setCalculating] = useState(false),
-    [settleError, setSettleError] = useState('');
+    [exportError, setExportError] = useState('');
   const archiveSocial = useSocial(selected ? { ...selected, phase: 'closed', me: viewerKey, players: [] } : null, false, 'connected', reactionsEnabled(process.env.NEXT_PUBLIC_APP_ENV));
-  const historyRequest = useRef<AbortController | null>(null),
-    settlementRequest = useRef<AbortController | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
   async function load(next?: string) {
     historyRequest.current?.abort();
     const controller = new AbortController();
@@ -84,76 +72,17 @@ export function GameHistory({
       if (!controller.signal.aborted) setLoading(false);
     }
   }
-  function clearSettlement() {
-    settlementRequest.current?.abort();
-    setResult(null);
-    setShareStatus('');
-    setSettleError('');
-    setCalculating(false);
-  }
   useEffect(() => {
     setExportOpen(false);
     setExportGames([]);
     setGames([]);
     setSelected(null);
     setCursor(null);
-    clearSettlement();
     void load();
     return () => {
       historyRequest.current?.abort();
-      settlementRequest.current?.abort();
     };
   }, [demo, refreshKey]);
-  async function settle(event: React.FormEvent) {
-    event.preventDefault();
-    clearSettlement();
-    const controller = new AbortController();
-    settlementRequest.current = controller;
-    setCalculating(true);
-    try {
-      const query = new URLSearchParams({
-        from,
-        to,
-        ...(showTestTools && demo && {
-          demo: '1'
-        })
-      }),
-        data = await read(`/api/settlement?${query}`, controller.signal);
-      if (!controller.signal.aborted) setResult(data);
-    } catch (e: any) {
-      if (!controller.signal.aborted) setSettleError(e.message);
-    } finally {
-      if (!controller.signal.aborted) setCalculating(false);
-    }
-  }
-  useEffect(() => {
-    let active = true;
-    setShareFile(null);
-    if (result) void settlementImage(result).then(file => {
-      if (active) setShareFile(file);
-    }).catch(() => { });
-    return () => {
-      active = false;
-    };
-  }, [result]);
-  async function shareSettlement() {
-    if (!result) return;
-    setSharing(true);
-    setShareStatus('');
-    try {
-      const file = shareFile || await settlementImage(result);
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] });
-      } else {
-        download(file);
-        setShareStatus('Settlement image saved.');
-      }
-    } catch (e: any) {
-      if (e.name !== 'AbortError') setShareStatus('Could not share the image. Please try again.');
-    } finally {
-      setSharing(false);
-    }
-  }
   async function exportHands(event: React.FormEvent) {
     event.preventDefault();
     setExportError('');
@@ -187,7 +116,6 @@ export function GameHistory({
           setExportError('');
           setExportOpen(true);
         }}>Export Data</button>}
-        <button className="secondary" onClick={() => setOpen(true)}>Custom dates</button>
       </div>
     </div>
 
@@ -303,93 +231,6 @@ export function GameHistory({
     </div>}
 
     {selected && archiveSocial.historyOpen && <ChatDrawer key={selected.code} room={{ ...selected, phase: 'closed' }} social={archiveSocial} myTurn={false} />}
-    {open && <div className="modal-backdrop" onClick={() => {
-      clearSettlement();
-      setOpen(false);
-    }}>
-      <section className="modal wide" role="dialog" aria-modal="true" aria-labelledby="settle-heading" onClick={e => e.stopPropagation()}>
-        <button className="modal-close icon-button" aria-label="Close settlement" onClick={() => {
-          clearSettlement();
-          setOpen(false);
-        }}>×</button>
-        <h2 id="settle-heading">Custom dates{demo ? ' · Simulated' : ''}</h2>
-        <form onSubmit={settle}>
-          <div className="field-row">
-            <label>From<input type="date" value={from} max={to} required onChange={e => {
-              clearSettlement();
-              setFrom(e.target.value);
-            }} /><small>
-                {from && settlementDate(from)}
-              </small></label>
-            <label>To<input type="date" value={to} min={from} required onChange={e => {
-              clearSettlement();
-              setTo(e.target.value);
-            }} /><small>
-                {to && settlementDate(to)}
-              </small></label>
-          </div>
-          <p className="settlement-note">Includes every game completed on these dates in India time, including games already paid. Use Settle up in the Leaderboard for outstanding balances.</p>
-          <button className="primary full" disabled={calculating}>
-            {calculating ? 'Calculating…' : 'Calculate'}
-          </button>
-        </form>
-
-        {settleError && <p className="error" role="alert">
-          {settleError}
-        </p>}
-
-        {result && <div className="settlement-result" role="status">
-          <h3>{result.gameCount} completed {result.gameCount === 1 ? 'game' : 'games'}</h3>
-          {result.gameCount > 0 && <>
-            <div className="settlement-totals">
-              <h3>Player Win / Loss Totals</h3>
-              <div className="history-table-scroll">
-                <table>
-                  <caption>Totals in chips</caption>
-                  <thead>
-                    <tr>
-                      <th>Player</th>
-                      <th>Games</th>
-                      <th>Win / Loss</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.totals.map((p: any) => <tr key={p.key}>
-                      <td>
-                        {p.name}
-                      </td>
-                      <td>
-                        {p.games}
-                      </td>
-                      <td className={p.net > 0 ? 'positive' : p.net < 0 ? 'negative' : ''}>
-                        {fmt(p.net)}
-                      </td>
-                    </tr>)}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <h3>Suggested Payments</h3>
-            {result.payments.length ? result.payments.map((p: any, i: number) => <div className="payment" key={i}>
-              <span><strong>
-                {p.fromName}
-              </strong> → <strong>
-                  {p.toName}
-                </strong></span>
-              <b>Rs.{unsigned(p.amount)}</b>
-            </div>) : <p>Nothing to settle.</p>}
-            <button className="secondary share-settlement" disabled={sharing} onClick={shareSettlement}>
-              {sharing ? 'Preparing…' : 'Share Settlement'}
-            </button>
-            <p role="status">
-              {shareStatus}
-            </p>
-          </>}
-        </div>}
-
-      </section>
-    </div>}
-
   </section>;
 }
 function download(file: File) {
