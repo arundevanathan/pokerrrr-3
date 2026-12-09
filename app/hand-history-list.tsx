@@ -1,16 +1,20 @@
 import { ChevronRight } from 'lucide-react';
 import { Card, sortedHoleCards } from './game-cards';
+import { potWinnerNames } from '../lib/client/hand-summary.mjs';
 
 const fmt = (n: number) => new Intl.NumberFormat('en-IN').format(n || 0);
 
 export function HandHistoryList({ hands }: { hands: any[] }) {
   return hands.length === 0 ? <p>No completed hands.</p> : <div className="history-list">
-  {hands.map((h: any) => <details key={h.number}>
+  {hands.map((h: any) => {
+    const winners = potWinnerNames(h.result);
+    return <details key={h.number}>
     <summary>
-      <span>#{h.number} <b>
-        {h.game}
-      </b></span>
-      <span>{fmt(h.pot)} pot <ChevronRight size={14} /></span>
+      <span className="history-summary-hand">
+        <span>#{h.number} <b>{h.game}</b></span>
+        {winners.length > 0 && <span className="history-summary-winners">Won by <strong>{winners.join(', ')}</strong></span>}
+      </span>
+      <span className="history-summary-pot">{fmt(h.pot)} pot <ChevronRight size={14} /></span>
     </summary>
     <div className="history-body">
       <div className="history-run-boards">
@@ -32,6 +36,7 @@ export function HandHistoryList({ hands }: { hands: any[] }) {
         </div>)}
       </div>
     </div>
-  </details>)}
+  </details>;
+  })}
 </div>;
 }

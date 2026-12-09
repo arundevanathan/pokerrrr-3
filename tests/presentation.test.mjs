@@ -2,6 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freeCheckDecision, foldConfirmationValid } from '../lib/client/free-check-fold.mjs';
 import { showdownTiming, presentationAt, payoutAwards, payoutEvents, visibleStack, boardPlan, slowBoardPlan, seatPosition, tableSeatPosition } from '../lib/table-presentation.mjs';
+import { potWinnerNames } from '../lib/client/hand-summary.mjs';
+import { seatStatus } from '../lib/seat-status.mjs';
+test('hand summaries list all pot winners, not players who only received uncalled chips', () => {
+  assert.deepEqual(potWinnerNames([
+    { name: 'Main pot', wonAmount: 250, amount: 500, returnedAmount: 250 },
+    { name: 'Side pot', wonAmount: 125 },
+    { name: 'Returned only', wonAmount: 0, amount: 300, returnedAmount: 300 },
+    { name: 'Older split winner', amount: 75 },
+    { name: 'Older returned only', amount: 100, returnedAmount: 100 }
+  ]), ['Main pot', 'Side pot', 'Older split winner']);
+  assert.deepEqual(potWinnerNames(), []);
+});
+test('seat status uses sentence case and distinguishes pending sit-out', () => {
+  assert.equal(seatStatus({ sittingOut: true }, true, true), 'Sitting out');
+  assert.equal(seatStatus({ pendingSeatAction: 'sit_out' }, true, true), 'Sitting out next hand');
+});
 test('all-in announcement precedes a slow runout and each run waits for the previous payout', () => {
   const p = showdownTiming(0, 5, 2, 2, [1, 1], true),
     [a, b] = p.runs;

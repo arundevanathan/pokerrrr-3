@@ -1670,6 +1670,18 @@ th:first-child,td:first-child {
   gap: 10px;
 }
 
+.history-list summary > .history-summary-hand {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.history-summary-winners { overflow-wrap: anywhere; }
+.history-summary-winners strong { color: #f0ddae; }
+.history-summary-pot { flex: none; white-space: nowrap; }
+
 .history-list summary b {
   color: var(--gold);
   font-weight: 500;
