@@ -1,6 +1,8 @@
 import { historyRange, aggregateGames, suggestedPayments, householdPair, historyPlayerKey, publicHistory } from '../lib/game-history.mjs';
-import { newRoom, command, view, tick, legal, bettingDecision, isBustedSeat } from '../lib/poker.mjs';
+import { compactRoomHistory, newRoom, command, view, tick, legal, bettingDecision, isBustedSeat } from '../lib/poker.mjs';
 import { parseCommand, playerToken, roomCode } from '../lib/protocol/poker.mjs';
+import { advanceArchiveRevision, archiveRevision } from '../lib/archive-revision.mjs';
+import { scanPrefix, readIndexed, compareClosed, closedRows } from './archive-index.mjs';
 export class TableError extends Error {
   constructor(message, status = 400, snapshot = undefined) {
     super(message);
@@ -103,85 +105,66 @@ export class TableService {
     const active = await tx.get('active');
     if (room.phase === 'closed') {
       if (active === room.code) await tx.delete('active');
-      if (room.completed > 0 || room.players.length > 0) await tx.put(`session:${room.code}`, {
-        code: room.code,
-        createdAt: room.createdAt,
-        closedAt: room.closedAt,
-        players: room.players.map(({
-          id,
-          name,
-          buyins,
-          cashout
-        }) => ({
-          id,
-          name,
-          buyins,
-          cashout
-        })),
-        completed: room.completed
-      });
-    } else if (active !== room.code) await tx.put('active', room.code);
+      if (room.completed > 0 || room.players.length > 0) {
+        await tx.put(`session:${room.code}`, {
+          code: room.code,
+          createdAt: room.createdAt,
+          closedAt: room.closedAt,
+          players: room.players.map(({
+            id,
+            name,
+            buyins,
+            cashout
+          }) => ({
+            id,
+            name,
+            buyins,
+            cashout
+          })),
+          completed: room.completed
+        });
+        await advanceArchiveRevision(tx);
+      }
+    } else if (active !== room.code) {
+      await tx.put('active', room.code);
+      if (!await archiveRevision(tx)) await advanceArchiveRevision(tx);
+    }
     // Updating a closed, historical session must not cancel the live table alarm.
     if (!active || active === room.code) {
       const deadline = nextDeadline(room);
       await scheduleAlarm(tx, deadline);
     }
   }
-  // Read the full archive so settlement includes games beyond the visible UI page.
-  async completedGames({
-    from,
-    to,
-    examples
-  } = {}) {
-    const {
-      start,
-      end
-    } = historyRange(from, to);
-    let records = [];
-    if (examples) records = examples;
-  else {
-      let startAfter;
-      for (; ;) {
-        const page = await this.storage.list({
-          prefix: 'session:',
-          limit: 128,
-          ...(startAfter && {
-            startAfter
-          })
-        });
-        records.push(...page.values());
-        if (page.size < 128) break;
-        startAfter = [...page.keys()].at(-1);
-      }
-    }
-    return records.filter(r => r.closedAt >= start && r.closedAt < end && (r.completed !== 0 || r.players?.length !== 0)).sort((a, b) => b.closedAt - a.closedAt || b.code.localeCompare(a.code));
+  async archivedRows({ examples, fresh = false } = {}) {
+    const order = rows => rows.filter(r => Number.isFinite(r.closedAt) && (r.completed !== 0 || r.players?.length !== 0)).sort(compareClosed);
+    if (examples) return order(examples);
+    if (fresh) return order(await scanPrefix(this.storage, 'session:'));
+    const result = await readIndexed(this.storage, 'session:');
+    if (result) return result.records;
+    const read = async tx => order(await scanPrefix(tx, 'session:'));
+    return typeof this.storage.transaction === 'function' ? this.storage.transaction(read) : read(this.storage);
   }
-  async history({
-    from,
-    to,
-    cursor,
-    examples
-  } = {}) {
-    let records = await this.completedGames({
-      from,
-      to,
-      examples
-    });
+  async completedGames({ from, to, examples, fresh = false } = {}) {
+    const {start, end} = historyRange(from, to);
+    return closedRows(await this.archivedRows({examples, fresh}), start, end);
+  }
+  async history({ from, to, cursor, examples } = {}) {
+    const { start, end } = historyRange(from, to);
+    let before;
     if (cursor) {
-      const match = /^(\d+):([A-Z0-9-]+)$/.exec(cursor);
-      if (!match) throw new TableError('Invalid history page');
-      const time = Number(match[1]),
-        code = match[2];
-      records = records.filter(r => r.closedAt < time || r.closedAt === time && r.code.localeCompare(code) < 0);
+      const match = /^([0-9]+):([A-Z0-9-]+)$/.exec(cursor);
+      if (!match || !Number.isSafeInteger(Number(match[1]))) throw new TableError('Invalid history page');
+      before = { closedAt: Number(match[1]), code: match[2] };
     }
-    const page = records.slice(0, 20),
-      last = page.at(-1);
-    return {
-      games: await publicHistory(page),
-      nextCursor: records.length > 20 ? `${last.closedAt}:${last.code}` : null
-    };
+    const rows = closedRows(await this.archivedRows({examples}), start, end, before, 21);
+    const page = rows.slice(0, 20), last = page.at(-1);
+    return {games: await publicHistory(page), nextCursor: rows.length > 20 ? `${last.closedAt}:${last.code}` : null};
   }
   async handHistory(code) {
+    const { session, hands, nominalBlinds } = await this.loadHandArchive(code);
+    return { code, session, hands, nominalBlinds };
+  }
+  async loadHandArchive(code) {
     const session = await this.storage.get(`session:${code}`);
     requireState(session, 'Game history is unavailable', 404);
     const hands = [];
@@ -197,19 +180,46 @@ export class TableService {
     const room = await this.storage.get(`room:${code}`);
     const settings = room?.settings || session?.settings;
     const nominalBlinds = settings ? { sb: settings.sb, bb: settings.bb } : undefined;
-    return { code, session, hands, nominalBlinds };
+    return { code, session, hands, nominalBlinds, roomHistory: room?.phase === 'closed' ? room.history || [] : [] };
+  }
+  async pastGameHands(code) {
+    const { session, hands, roomHistory } = await this.loadHandArchive(code);
+    const byNumber = new Map([...roomHistory, ...hands].map(hand => [hand.number, hand]));
+    // The hand audit contains folded hole cards and internal IDs. Return only
+    // the same community cards, public showdown cards and details shown live.
+    return {
+      hands: [...byNumber.values()].sort((a, b) => b.number - a.number).map(hand => ({
+        number: hand.number,
+        game: hand.game,
+        board: hand.board || [],
+        boards: hand.boards || [],
+        runCount: hand.runCount,
+        pot: hand.pot,
+        actions: hand.actions || [],
+        showdown: (hand.showdown || []).map(({ name, cards }) => ({ name, cards })),
+        result: (hand.result || []).map(({ name, amount, wonAmount, description, hand, returnedAmount, runHands }) => ({
+          name, amount, wonAmount, description, hand, returnedAmount,
+          runHands: (runHands || []).map(({ run, description, wonAmount }) => ({ run, description, wonAmount }))
+        }))
+      })),
+      expectedHands: session.completed
+    };
   }
   async handData({ codes, from, to } = {}) {
     if (codes !== undefined) {
       requireState(!from && !to && Array.isArray(codes) && codes.length > 0 &&
         codes.every(code => typeof code === 'string' && /^[A-Z2-9]{6}$/.test(code)), 'Choose valid games', 400);
-      return Promise.all([...new Set(codes)].map(code => this.handHistory(code)));
+      return this.handDataForCodes([...new Set(codes)]);
     }
     historyRange(from, to, true);
     const sessions = await this.completedGames({ from, to });
+    return this.handDataForCodes(sessions.map(session => session.code));
+  }
+  async handDataForCodes(codes) {
     const archives = [];
-    for (const session of sessions) {
-      archives.push(await this.handHistory(session.code));
+    // Keep storage parallelism bounded even if the user requests a long export.
+    for (let offset = 0; offset < codes.length; offset += 4) {
+      archives.push(...await Promise.all(codes.slice(offset, offset + 4).map(code => this.handHistory(code))));
     }
     return archives;
   }
@@ -251,12 +261,24 @@ export class TableService {
       })))
     };
   }
-  async snapshot(token, code) {
+  async snapshot(token, code, compact = false) {
     playerToken.parse(token);
     roomCode.parse(code);
     const room = await this.storage.get(`room:${code}`);
     requireState(room, 'Table not found. Check your code.', 404);
-    return view(room, token, Date.now(), true);
+    return view(compact ? compactRoomHistory(room) : room, token, Date.now(), true);
+  }
+  async tableHands(token, code, before) {
+    playerToken.parse(token);
+    roomCode.parse(code);
+    const room = await this.storage.get(`room:${code}`);
+    requireState(room, 'Table not found. Check your code.', 404);
+    const history = room.history || [];
+    const available = before == null ? history : history.filter(hand => hand.number < before);
+    const page = available.slice(0, 20);
+    // Apply the same player aliases and history-safety rules as the legacy view.
+    const {history: hands} = view({...room, history: page}, token, Date.now(), true);
+    return {hands, nextBefore: available.length > page.length ? page.at(-1)?.number ?? null : null};
   }
   async execute(token, raw, now = Date.now()) {
     playerToken.parse(token);
@@ -313,6 +335,13 @@ export class TableService {
                 input.decision !== bettingDecision(room, legal(room, token))) {
               throw new TableError('This betting decision has changed. Review the table.', 409, view(room, token, now, true));
             }
+          } else if (input.type === 'runout_vote') {
+            // Other eligible players' votes do not invalidate this hand's prompt.
+            // Reject a command older than this same player's last accepted choice.
+            const voter = room.runVote?.voters.find(v => v.id === token);
+            requireState(input.handId === (room.handStartedAt || 0), 'This hand has changed. Review the table.');
+            requireState(input.version <= room.version && input.version >= (voter?.updatedVersion ?? 0),
+              'Your vote has changed. Review the latest choice.');
           } else if (input.type !== 'extend_session') {
             requireState(input.version === room.version, 'The table changed. Review your turn and try again.');
             requireState(input.handId === (room.handStartedAt || 0), 'This hand has changed. Review the table.');
@@ -321,6 +350,7 @@ export class TableService {
         // Presentation is a server rule, not just a disabled client button.
         if (input.type === 'deal' && room.phase === 'showdown') requireState(now >= room.payoutFinishedAt, 'Wait for payouts to finish');
         command(room, token, input, now);
+        if (input.type === 'runout_vote') room.runVote.voters.find(v => v.id === token).updatedVersion = previous.version + 1;
         // New joins/reloads can enable a countdown without an HTTP polling loop.
         if (room.phase === 'showdown' && !room.nextDealAt) tick(room, now);
       }
@@ -352,12 +382,13 @@ export class TableService {
       }
       const previous = await tx.get(`room:${code}`),
         room = structuredClone(previous);
-      if (tick(room, now, true, connected)) await this.save(tx, previous, room);
-  else {
-        const deadline = nextDeadline(room, Boolean(connected));
-        await scheduleAlarm(tx, deadline === null ? null : Math.max(now + 1, deadline));
+      if (tick(room, now, true, connected)) {
+        await this.save(tx, previous, room);
+        return code;
       }
-      return code;
+      const deadline = nextDeadline(room, Boolean(connected));
+      await scheduleAlarm(tx, deadline === null ? null : Math.max(now + 1, deadline));
+      return null; // A read that did not advance the game should not fan out another snapshot.
     });
   }
 }

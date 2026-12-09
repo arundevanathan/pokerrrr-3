@@ -123,15 +123,21 @@ async function clientFixture(auth, stored = new Map()) {
     },
     useLayoutEffect: effect(layouts), useEffect: effect(effects)
   };
-  const exports = {}, eventTarget = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  const exports = {}, eventTarget = Object.assign(new EventTarget(), { hidden: false });
+  let timerId = 0;
+  const intervals = new Map(), timeouts = new Map();
   const sessionStorage = { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) };
-  const run = new Function('exports', 'require', 'window', 'document', 'navigator', 'sessionStorage', 'setInterval', outputText);
-  run(exports, name => name === 'react' ? react : { PokerClient: { auth } }, eventTarget, eventTarget, { onLine: true }, sessionStorage, () => 0);
+  const methods = ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'];
+  const run = new Function('exports', 'require', 'window', 'document', 'navigator', 'sessionStorage', ...methods, outputText);
+  run(exports, name => name === 'react' ? react : { PokerClient: { auth } }, eventTarget, eventTarget, { onLine: true }, sessionStorage,
+    (fn, ms) => { intervals.set(++timerId, {fn, ms}); return timerId; }, id => intervals.delete(id),
+    (fn, ms) => { timeouts.set(++timerId, {fn, ms}); return timerId; }, id => timeouts.delete(id));
   const room = { code: 'ABC234', me: 'alice', createdAt: 1, phase: 'flop' };
   return {
-    render(connection = 'connected', phase = room.phase) {
+    intervals, timeouts,
+    render(connection = 'connected', phase = room.phase, socketHealthy = connection === 'connected') {
       position = 0;
-      const chat = exports.useSocial({ ...room, phase }, false, connection, true);
+      const chat = exports.useSocial({ ...room, phase }, false, connection, true, socketHealthy);
       for (const effect of layouts.splice(0)) effect();
       for (const effect of effects.splice(0)) effect();
       return chat;
@@ -142,17 +148,36 @@ async function clientFixture(auth, stored = new Map()) {
 const flushClient = () => new Promise(resolve => setImmediate(resolve));
 const clientEntry = sequence => ({ code: 'ABC234', sequence, id: String(sequence), sender: { key: 'peer' }, kind: 'message', at: 1000 });
 
-test('chat client fills missing pages after a newer socket entry and refreshes after closure', async () => {
+test('forward chat reads return only new entries in chronological bounded pages', async () => {
+  const f = await fixture();
+  for (let i = 0; i < 112; i++) await f.social.send(a, message('row'), 'message', 10000 + 1000 * i);
+  const first = await f.social.history('ABC234', null, '10');
+  assert.deepEqual(first.entries.map(e=>e.sequence), Array.from({length:50}, (_, i)=>11+i));
+  assert.equal(first.nextAfter,'60');
+  const next = await f.social.history('ABC234', null, first.nextAfter);
+  assert.deepEqual(next.entries.map(e=>e.sequence), Array.from({length:50}, (_, i)=>61+i));
+  assert.equal(next.nextAfter,'110');
+  const tail = await f.social.history('ABC234', null, next.nextAfter);
+  assert.deepEqual(tail.entries.map(e=>e.sequence),[111,112]);
+  assert.equal(tail.nextAfter,null);
+  assert.deepEqual((await f.social.history('ABC234', null, '112')).entries,[]);
+  await assert.rejects(f.social.history('ABC234', '20', '10'), /one chat cursor/);
+  await assert.rejects(f.social.history('ABC234', null, '-1'), /Invalid chat cursor/);
+});
+
+test('chat client catches up forward without double unread or moving the history cursor', async () => {
   let head = 10;
   const reads = [];
   const client = await clientFixture(async path => {
-    const before = new URL(path, 'https://dunzo.test').searchParams.get('before');
-    reads.push(before);
-    const end = before ? Number(before) - 1 : head;
-    const start = Math.max(1, end - 49);
+    const params = new URL(path, 'https://dunzo.test').searchParams;
+    const before = params.get('before'), after = params.get('after');
+    reads.push([before, after]);
+    const start = after === null ? Math.max(1,(before ? Number(before)-1 : head)-49) : Number(after)+1;
+    const end = after === null ? before ? Number(before)-1 : head : Math.min(head,start+49);
     return {
       entries: Array.from({ length: end - start + 1 }, (_, i) => clientEntry(start + i)),
-      nextCursor: start > 1 ? String(start) : null, serverTime: 20000
+      nextCursor: before !== null && start > 1 ? String(start) : null,
+      nextAfter: after !== null && end < head ? String(end) : null, serverTime: 20000
     };
   });
   client.render();
@@ -161,13 +186,67 @@ test('chat client fills missing pages after a newer socket entry and refreshes a
   const disconnected = client.render('reconnecting');
   disconnected.receive(clientEntry(90));
   await disconnected.refresh();
-  assert.deepEqual(client.render('reconnecting').entries.map(e => e.sequence), Array.from({ length: 90 }, (_, i) => i + 1));
-  assert.deepEqual(reads, [null, null, '41']);
+  const reconciled = client.render('reconnecting');
+  assert.deepEqual(reconciled.entries.map(e => e.sequence), Array.from({ length: 90 }, (_, i) => i + 1));
+  assert.equal(reconciled.unread,80);
+  assert.deepEqual(reads, [[null,null],[null,'10'],[null,'60']]);
 
   head = 91;
   client.render('reconnecting', 'closed');
   await flushClient();
   assert.equal(client.render('reconnecting', 'closed').entries.at(-1).sequence, 91);
+});
+
+test('in-order pushes need no chat read and a large gap yields between bounded bursts', async () => {
+  let head = 1;
+  const reads = [];
+  const client = await clientFixture(async path => {
+    const after = new URL(path, 'https://dunzo.test').searchParams.get('after');
+    reads.push(after);
+    const start = after == null ? 1 : Number(after)+1;
+    const end = Math.min(head,start+49);
+    return {entries:Array.from({length:end-start+1},(_,i)=>clientEntry(start+i)),
+      nextCursor:null, nextAfter:end < head ? String(end) : null, serverTime:20000};
+  });
+  const chat = client.render();
+  await flushClient();
+  assert.equal(client.intervals.size,1, 'No empty bubble timer');
+  assert.ok([...client.intervals.values()][0].ms >= 60000, 'Healthy foreground uses a spaced audit');
+  chat.receive(clientEntry(2),false);
+  chat.receive(clientEntry(3),false);
+  assert.equal(client.timeouts.size,0);
+  assert.deepEqual(reads,[null]);
+  head=155;
+  chat.receive(clientEntry(155),false);
+  assert.equal(client.timeouts.size,1);
+  await chat.refresh();
+  assert.deepEqual(reads,[null,'3','53']);
+  assert.equal(client.timeouts.size,1);
+  const continuation=[...client.timeouts.values()][0];
+  assert.equal(continuation.ms,1500);
+  continuation.fn();
+  await flushClient();
+  assert.deepEqual(reads,[null,'3','53','103','153']);
+  assert.equal(client.render().entries.length,155);
+  assert.equal(client.render().unread,154);
+});
+
+test('pending betting state changes do not fetch chat while its socket remains healthy', async () => {
+  const reads = [];
+  const client = await clientFixture(async path => { reads.push(path); return {entries:[],nextCursor:null}; });
+  client.render('connected','flop',true);
+  await flushClient();
+  for (let i = 0; i < 5; i++) {
+    client.render('reconnecting','flop',true);
+    client.render('connected','flop',true);
+  }
+  await flushClient();
+  assert.deepEqual(reads,['chat?code=ABC234']);
+  client.render('connected','flop',false);
+  assert.ok([...client.intervals.values()].some(({ms})=>ms>=15000&&ms<=17500));
+  client.render('connected','flop',true);
+  await flushClient();
+  assert.deepEqual(reads,['chat?code=ABC234','chat?code=ABC234&after=0']);
 });
 
 test('chat client retries an uncertain send with the same ID across reload and keeps read errors separate', async () => {

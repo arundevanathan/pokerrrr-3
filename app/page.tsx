@@ -1,15 +1,19 @@
 'use client';
 import { createPortal } from 'react-dom';
-import { CardFace, type CardSize } from './card-face';
+import { Card, sortedHoleCards } from './game-cards';
+import { LiveHandHistory } from './live-hand-history';
+import { MissedShowdown } from './missed-showdown';
+import { MyTurnClock, NextHandClock, RabbitHuntClock, RunoutVoteClock, SeatClock, SessionClock, SessionExtensions, TimedNotice } from './table-clocks';
+import { missedShowdown } from '../lib/client/missed-showdown.mjs';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Smartphone, Download, History, Layers3, MoreHorizontal, Plus, X, Volume2, VolumeX, Pause, Play, ChevronRight, CheckCircle2, Rabbit } from 'lucide-react';
+import { ArrowUpRight, Smartphone, Download, History, Layers3, MoreHorizontal, Plus, X, Volume2, VolumeX, Pause, Play, CheckCircle2 } from 'lucide-react';
 import { useAppViewport } from '../lib/client/use-app-viewport';
 import { PokerAudio } from '../lib/poker-audio';
 import { useTableEffects } from '../lib/use-table-effects';
 import { useShowdownEquity } from '../lib/client/use-showdown-equity';
 import { tableSeatPosition, seatTop } from '../lib/table-presentation.mjs';
-import { RunoutVote, RunoutAnnouncement } from './runout-vote';
+import { RunoutAnnouncement } from './runout-vote';
 import { TableMotion } from './table-motion';
 import { TurnBeam } from './turn-beam';
 import { TableAwards } from './table-awards';
@@ -45,41 +49,6 @@ const gameName: Record<string, string> = {
   PLO4: '4-card Omaha',
   PLO5: '5-card Omaha'
 };
-function sortedHoleCards(cards: number[]) {
-  return [...cards].sort((a, b) => a % 13 - b % 13 || a - b);
-}
-
-function Card({
-  value,
-  small = false,
-  size = 'extra-small',
-  covered = false,
-  revealed = false,
-  community = false,
-  back = false,
-  highlight = false,
-  dim = false
-}: {
-  value?: number;
-  small?: boolean;
-  size?: CardSize;
-  covered?: boolean;
-  revealed?: boolean;
-  community?: boolean;
-  back?: boolean;
-  highlight?: boolean;
-  dim?: boolean;
-}) {
-  if (back) return <div className={`card back ${small ? 'small' : ''}`}>
-    <span>♠</span>
-  </div>;
-  if (value === undefined) return <div className="card empty" />;
-  const rank = '23456789TJQKA'[value % 13],
-    suit = ['♣', '♦', '♥', '♠'][Math.floor(value / 13)];
-  return <div className={`card face-card ${small ? 'small' : ''} ${'♦♥'.includes(suit) ? 'red' : ''} ${highlight ? 'winning-card' : ''} ${dim ? 'dimmed-card' : ''}`} aria-label={`${rank === 'T' ? '10' : rank} ${['clubs', 'diamonds', 'hearts', 'spades'][Math.floor(value / 13)]}${highlight ? ', winning card' : ''}`}>
-    <CardFace community={community} revealed={revealed} covered={covered && !highlight} size={size} rank={rank === 'T' ? '10' : rank} suit={suit} />
-  </div>;
-}
 type SliderDrag = { id: number; startY: number; y: number; fraction: number; top: number; bottom: number; left: number };
 
 function RaiseSlider({ fraction, amount, disabled, increments, onSize }: {
@@ -146,7 +115,6 @@ export default function Home() {
     [raise, setRaise] = useState(0),
     [rebuy, setRebuy] = useState(2500),
     [install, setInstall] = useState<any>(null),
-    [clock, setClock] = useState(Date.now()),
     [confirm, setConfirm] = useState(''),
     [fourButtons, setFourButtons] = useState(false),
     [sound, setSound] = useState(true),
@@ -188,6 +156,9 @@ export default function Home() {
   const seatBackdropPressed = useRef(false);
   const autoResume = useRef(true);
   const [connection, setConnection] = useState<Connection>('connecting');
+  const [socketHealthy, setSocketHealthy] = useState(false);
+  const [missedHand, setMissedHand] = useState<{ number: number; [key: string]: any } | null>(null);
+  const lastVisibleRoom = useRef<{ code: string; createdAt: number; completed: number } | null>(null);
   const transport = useRef<PokerClient | null>(null);
   const token = useRef(''),
     demo = useRef<Room>(null),
@@ -203,12 +174,21 @@ export default function Home() {
   const equity = useShowdownEquity(room, effects);
   const animationBusy = useRef(false);
   animationBusy.current = effects.presentationBusy;
-  const social = useSocial(room, Boolean(demo.current), connection, enableReactions);
+  const social = useSocial(room, Boolean(demo.current), connection, enableReactions, socketHealthy);
   const reactions = useReactions(current, demo, enableReactions);
   // HTTP replies and socket pushes can race. Never replace a newer snapshot.
   function update(r: Room) {
     if (current.current?.code === r.code && current.current.version > r.version) return;
     const selection = nextRaise(current.current, r, raiseRef.current);
+    if (current.current?.code !== r.code || current.current?.createdAt !== r.createdAt) {
+      lastVisibleRoom.current = null;
+      setMissedHand(null);
+    }
+    if (!demo.current && !document.hidden) {
+      const missed = missedShowdown(lastVisibleRoom.current, r);
+      if (missed) setMissedHand(missed);
+      lastVisibleRoom.current = { code: r.code, createdAt: r.createdAt, completed: r.completed };
+    }
     if (current.current?.handStartedAt !== r.handStartedAt || current.current?.code !== r.code) {
       setSelectedWinner('');
       setSelectedRun(0);
@@ -253,6 +233,8 @@ export default function Home() {
     transport.current = null;
     setPlayer(null);
     current.current = null;
+    lastVisibleRoom.current = null;
+    setMissedHand(null);
     setRoom(null);
     setPanel('');
     setError('Please sign in again.');
@@ -334,9 +316,7 @@ export default function Home() {
       setInstall(e);
     };
     window.addEventListener('beforeinstallprompt', installer);
-    const timer = setInterval(() => setClock(Date.now()), 500);
     return () => {
-      clearInterval(timer);
       clearTimeout(identityRetry.current);
       document.removeEventListener('visibilitychange', recoverAudio);
       window.removeEventListener('focus', recoverAudio);
@@ -354,10 +334,13 @@ export default function Home() {
       if (r && !demo.current && (current.current && current.current.code === r.code || !current.current && autoResume.current && state.lobby.activeGame?.joined && state.lobby.activeGame?.code === r.code)) update(r);
     }, setConnection, expired, (event, serverTime) => {
       if (!demo.current) reactions.receive(event, serverTime);
-    }, entry => { if (!demo.current) social.receive(entry); }, message => { setError(''); setNotice(message); });
+    }, entry => { if (!demo.current) social.receive(entry); }, message => { setError(''); setNotice(message); }, setSocketHealthy);
   }, [player?.id, authEpoch]);
+  const practicing = Boolean(room && demo.current);
   useEffect(() => {
+    if (!practicing) return;
     const id = setInterval(() => {
+      if (document.hidden) return;
       const r = demo.current;
       if (r?.phase === 'runout_vote') {
         for (const voter of r.runVote.voters) {
@@ -383,7 +366,7 @@ export default function Home() {
       }
     }, 850);
     return () => clearInterval(id);
-  }, []);
+  }, [practicing]);
   useLayoutEffect(() => {
     if (!room) return;
     const html = document.documentElement,
@@ -398,7 +381,9 @@ export default function Home() {
     };
   }, [Boolean(room)]);
   useEffect(() => {
+    if (!practicing) return;
     const id = setInterval(() => {
+      if (document.hidden) return;
       const r = demo.current;
       if (!r || pending.current) return;
       try {
@@ -408,7 +393,7 @@ export default function Home() {
       }
     }, 200);
     return () => clearInterval(id);
-  }, []);
+  }, [practicing]);
   useEffect(() => {
     if (notice) {
       const t = setTimeout(() => setNotice(''), 3500);
@@ -483,7 +468,7 @@ export default function Home() {
         });
         update(view(demo.current, token.current));
       } else {
-        const actionRoom = isBet(type) || type === 'force_sit_out' || type === 'resume_playing' ? room : current.current;
+        const actionRoom = isBet(type) || type === 'extend_turn' || type === 'force_sit_out' || type === 'resume_playing' ? room : current.current;
         const r = await api({
           type,
           code: actionRoom?.code,
@@ -621,6 +606,8 @@ export default function Home() {
     social.closeHistory();
     demo.current = null;
     current.current = null;
+    lastVisibleRoom.current = null;
+    setMissedHand(null);
     setRoom(null);
     setPanel('');
     setError('');
@@ -651,8 +638,7 @@ export default function Home() {
   const me = room?.players.find((p: any) => p.id === room.me),
     live = room && ['preflop', 'flop', 'turn', 'river'].includes(room.phase),
     myTurn = room?.turn === room?.me,
-    l = room?.legal,
-    seconds = room?.deadline ? Math.max(0, Math.ceil((room.deadline - clock - offset.current) / 1000)) : 0;
+    l = room?.legal;
   const resumeText = room && room.phase !== 'closed' && !room.terminationPending && !me?.left && me?.sittingOut ? resumeMessage(me) : '';
   const confirmingForce = forceTarget && forceTarget.code === room?.code && room?.phase !== 'closed' && room?.players.some((p: { id: string; left?: boolean }) => p.id === forceTarget.id && !p.left);
   const dismissSeatConfirmation = () => {
@@ -718,11 +704,6 @@ export default function Home() {
   }, [room, myTurn, live, controlsBusy, displayedCall]);
   const voting = room?.phase === 'runout_vote',
     handActive = live || voting;
-  useEffect(() => {
-    if (!voting) return;
-    const id = setInterval(() => setClock(Date.now()), 100);
-    return () => clearInterval(id);
-  }, [voting]);
   const stackLabel = (p: any) => effects.playerStack(p) > 0 ? fmt(effects.playerStack(p)) : room?.phase === 'closed' ? 'Cashed out' : (handActive || room?.phase === 'showdown' && !effects.settled) && p.inHand && !p.folded ? 'All-in' : p.buyins === 0 ? 'Buy-in pending' : 'Busted';
   const openReload = () => {
     if (room?.phase === 'closed' || room?.terminationPending || me?.pendingSeatAction === 'leave') return;
@@ -731,7 +712,6 @@ export default function Home() {
   };
   const seated = Boolean(me && !me.left);
   const reentryBuyin = me?.left ? me.reentryBuyin || 0 : 0;
-  const sessionSeconds = Math.max(0, Math.ceil((room?.sessionEndsAt - clock - offset.current) / 1000));
   function chooseSeat(seat: number) {
     setSelectedSeat(seat);
     setRebuy(me?.reentryBuyin || room.settings.buyin);
@@ -768,10 +748,7 @@ export default function Home() {
   const raiseStep = Math.max(1, Number(room?.settings?.bb || 50));
   const raiseDisabled = !myTurn || controlsBusy || !l?.canRaise || !raiseValid;
   const readyPlayers = visiblePlayers.filter((p: any) => p.stack > 0 && !p.away).length;
-  const turnFraction = Math.max(0, Math.min(1, (room?.deadline - clock - offset.current) / ((room?.settings.timer || 15) * 1000)));
-  const nextHandFraction = Math.max(0, Math.min(1, (room?.nextDealAt - clock - offset.current) / 3000));
-  const rabbitRemaining = Math.max(0, Math.ceil(((room?.rabbitHunt?.deadline || 0) - clock - offset.current) / 1000));
-  const rabbitOpen = room?.phase === 'showdown' && room?.rabbitHunt && !room.rabbitHunt.requestedBy && !room.rabbitHunt.expiredAt && rabbitRemaining > 0;
+  const rabbitPending = room?.phase === 'showdown' && room?.rabbitHunt && !room.rabbitHunt.requestedBy && !room.rabbitHunt.expiredAt;
   const canQueueAction = Boolean(!myTurn && me?.inHand && !me.folded && !me.away && me.stack > 0);
   const clampRaise = (v: number) => Math.min(raiseMax, Math.max(raiseMin, Math.round(v || raiseMin)));
   const personalHand = <div className="personal-hand" aria-label="Your cards">
@@ -834,7 +811,8 @@ export default function Home() {
             <strong>{room.game || room.settings.games?.[0] || 'NLH'}</strong>
             <span className="table-stakes">{fmt(room.settings.sb)}/{fmt(room.settings.bb)}</span>
             <span>Hand {room.phase === 'lobby' ? 0 : room.completed + (['showdown', 'closed'].includes(room.phase) ? 0 : 1)}</span>
-            {room.sessionEndsAt && <span className="session-clock" aria-label="Session time remaining">{Math.floor(sessionSeconds / 60)}:{String(sessionSeconds % 60).padStart(2, '0')}</span>}
+            {missedHand && room.phase !== 'closed' && <MissedShowdown key={missedHand.number} hand={missedHand} />}
+            {room.sessionEndsAt && <SessionClock deadline={room.sessionEndsAt} offset={offset.current} />}
             {(room.settings.games?.length || 0) > 1 && room.phase !== 'closed' && <small className="next-variant">
               {room.settings.games[(gameIndex + 1) % room.settings.games.length]} {room.settings.rotation === room.handsIntoRotation ? 'next hand' : `in ${room.settings.rotation - room.handsIntoRotation} ${room.settings.rotation - room.handsIntoRotation === 1 ? 'hand' : 'hands'}`}
             </small>}
@@ -874,12 +852,12 @@ export default function Home() {
                             timeline = runIndex === 1 ? effects.board2 : effects.board,
                             reveal = timeline?.events.find((event: { index: number }) => event.index === i),
                             flip = value !== undefined && reveal && effects.now < timeline.startedAt + reveal.at + 450;
-                          const rabbitCard = rabbitOpen && room.runCount !== 2 && i === board.length;
-                          return <div key={`${room.handStartedAt || 0}:${runIndex}:${i}:${value ?? 'empty'}`} className={`${flip ? 'board-card-wrap board-dealt' : 'board-card-wrap'} ${rabbitCard ? 'rabbit-hunt-card' : ''}`}>
+                          const key = `${room.handStartedAt || 0}:${runIndex}:${i}:${value ?? 'empty'}`;
+                          if (rabbitPending && room.runCount !== 2 && i === board.length) return <RabbitHuntClock key={key}
+                            deadline={room.rabbitHunt.deadline} offset={offset.current} disabled={controlsBusy} onReveal={() => void send('rabbit_hunt')} />;
+                          return <div key={key} className={flip ? 'board-card-wrap board-dealt' : 'board-card-wrap'}>
                             {flip && <div className="board-flip-back" aria-hidden="true"><span>♠</span></div>}
-                            {rabbitCard ? <><Card back /><button className="rabbit-hunt-trigger" disabled={controlsBusy} onClick={() => void send('rabbit_hunt')} aria-label={`Reveal Rabbit Hunt card, ${rabbitRemaining} seconds remaining`}>
-                              <b><Rabbit size={13} aria-hidden="true" />{rabbitRemaining}s</b>
-                            </button></> : <Card community value={value} size={room.runCount === 2 ? 'extra-small' : 'small'} highlight={value !== undefined && winningBoard.includes(value)} dim={effects.resultReady && winningBoard.length > 0 && value !== undefined && !winningBoard.includes(value)} />}
+                            <Card community value={value} size={room.runCount === 2 ? 'extra-small' : 'small'} highlight={value !== undefined && winningBoard.includes(value)} dim={effects.resultReady && winningBoard.length > 0 && value !== undefined && !winningBoard.includes(value)} />
                           </div>;
                         })}
                       </div>
@@ -945,10 +923,8 @@ export default function Home() {
                       }
                     }}>
 
-                    {live && p.id === room.turn && room.deadline && <span className={`seat-clock-label ${seconds <= 5 ? 'urgent' : ''}`}>{seconds}s</span>}
-                    {live && p.id === room.turn && room.deadline && <svg className={`seat-timer ${seconds <= 5 ? 'urgent' : ''}`} viewBox="0 0 100 100" preserveAspectRatio="none" role="timer" aria-label={`${p.name}: ${seconds} seconds remaining`}>
-                      <rect x="2" y="2" width="96" height="96" rx="10" pathLength="100" strokeDasharray={`${turnFraction * 100} 100`} />
-                    </svg>}
+                    {live && p.id === room.turn && room.deadline && <SeatClock name={p.name} deadline={room.deadline}
+                      offset={offset.current} duration={(room.settings.timer || 15) * 1000 + (room.turnExtraMs || 0)} />}
                     <span>
                       {p.name}
                     </span>
@@ -981,7 +957,7 @@ export default function Home() {
             } }} audio={socialAudio.current} />}
 
             {enableReactions && <SpeechBubbles room={room} social={social} />}
-            <RunoutVote room={room} now={clock + offset.current} busy={busy} send={send} />
+            {voting && room.runVote && !room.runVote.revealed && <RunoutVoteClock room={room} offset={offset.current} busy={busy} send={send} />}
             <RunoutAnnouncement room={room} effects={effects} />
             {equity && <div className="equity-explainer">{room.runCount === 2 ? `Run ${equity.run} · ` : ''}{equity.updating ? 'Updating equity' : equity.exact ? 'Showdown equity' : 'Estimated showdown equity'} · not side-pot payouts</div>}
 
@@ -991,9 +967,9 @@ export default function Home() {
 
           <div className="action-zone">
             <div className="hand-toolbar">
-              <span className={`turn-status ${myTurn && live ? `is-your-turn ${seconds <= 5 ? 'urgent' : ''}` : ''}`} role="status">
-                {myTurn && live ? `Your turn · ${seconds}s${bettingStatus}` : live ? `${room.players.find((p: { id: string; name: string }) => p.id === room.turn)?.name || 'Player'}’s turn` : room.game}
-              </span>
+              {myTurn && live ? <MyTurnClock deadline={room.deadline || 0} offset={offset.current} status={bettingStatus}
+                extraTime={l ? room.extraTimeLeft : undefined} disabled={controlsBusy} onExtend={() => void send('extend_turn')} /> :
+                <span className="turn-status" role="status">{live ? `${room.players.find((p: { id: string; name: string }) => p.id === room.turn)?.name || 'Player'}’s turn` : room.game}</span>}
               <div className="hand-toolbar-actions"><button className="text-button" onClick={() => setPanel('ledger')}>Rankings</button>
                 {enableReactions && <ChatButton social={social} readOnly={room.phase === 'closed'} />}
               </div>
@@ -1074,7 +1050,7 @@ export default function Home() {
                 {room.paused && <span className="paused-state">Auto-deal paused</span>}
                 {room.phase === 'showdown' && me?.cards?.length > 0 && !room.history?.[0]?.reveals?.some((reveal: any) => reveal.name === me.name) && <button className="secondary reveal-cards" disabled={controlsBusy} onClick={() => void send('reveal_cards')}>Reveal my cards</button>}
                 {room.phase === 'closed' ? <button className="primary" onClick={() => setPanel('ledger')}>Current Game Rankings <ArrowUpRight size={16} /></button> : room.phase === 'showdown' ? <div className="auto-deal-status" role="status">
-                  {room.nextDealAt && <div className="next-hand-timer" role="timer" aria-label="Next hand countdown"><i style={{transform: `scaleX(${nextHandFraction})`}} /></div>}
+                  {room.nextDealAt && <NextHandClock deadline={room.nextDealAt} offset={offset.current} />}
                   {room.host && <button className="secondary pause-deal" disabled={controlsBusy} onClick={() => send('pause')} aria-label={room.paused ? 'Resume auto-deal' : 'Pause auto-deal'}>
                     {room.paused ? <Play size={16} /> : <Pause size={16} />}
                   </button>}
@@ -1110,7 +1086,7 @@ export default function Home() {
         }}>Sit Out</button>
       </>}</div>
     </dialog>}
-    {room?.sitOutNotice && clock + offset.current < room.sitOutNotice.at + 3500 && <div className="toast" role="status">{room.sitOutNotice.message}</div>}
+    {room?.sitOutNotice && <TimedNotice deadline={room.sitOutNotice.at + 3500} offset={offset.current} message={room.sitOutNotice.message} />}
     {notice && <div className="toast" role="status">
       <CheckCircle2 size={18} />
       {notice}
@@ -1213,11 +1189,10 @@ export default function Home() {
               <option value="four">4 buttons · Fold, Check, Call, Raise</option>
             </select>
           </label>
-          {room.sessionEndsAt > clock + offset.current && !room.terminationPending && <div className="session-extensions" aria-label="Extend session">
-            {[15, 30].map(minutes => <button key={minutes} disabled={controlsBusy} onClick={async () => {
+          {room.sessionEndsAt && !room.terminationPending && <SessionExtensions deadline={room.sessionEndsAt}
+            offset={offset.current} disabled={controlsBusy} onExtend={async minutes => {
               if (await send('extend_session', {minutes})) setPanel('');
-            }}>Add {minutes} min</button>)}
-          </div>}
+            }} />}
           <div className="menu-list">
             {showTestTools && demo.current && <button onClick={previewRiverKing}>Preview River King</button>}
             {showTestTools && demo.current && <button onClick={previewAllIn}><Layers3 size={18} /> Preview hand equities</button>}
@@ -1331,36 +1306,7 @@ export default function Home() {
 
         {panel === 'history' && <>
           <h2>Hand History</h2>
-          {room.history.length === 0 ? <p>No completed hands.</p> : <div className="history-list">
-            {room.history.map((h: any) => <details key={h.number}>
-              <summary>
-                <span>#{h.number} <b>
-                  {h.game}
-                </b></span>
-                <span>{fmt(h.pot)} pot <ChevronRight size={14} /></span>
-              </summary>
-              <div className="history-body">
-                <div className="history-run-boards">
-                  {(h.boards?.length ? h.boards : [h.board]).map((board: number[], run: number) => <div className="board-cards" key={run}>
-                    {h.runCount === 2 && <small>Run {run + 1}</small>}
-                    {board.map((c: number, i: number) => <Card community key={i} value={c} small />)}
-                  </div>)}
-                </div>
-                {h.result.map((w: any) => <p key={w.id}>{w.name} +{fmt(w.wonAmount ?? w.amount)} · {h.runCount === 2 && w.runHands?.length > 0 ? w.runHands.map((rh: any) => `Run ${rh.run}: ${rh.description} (+${fmt(rh.wonAmount)})`).join(' · ') : w.description || w.hand}{w.returnedAmount > 0 ? ` · ${fmt(w.returnedAmount)} returned` : ''}</p>)}
-                {h.showdown.map((p: any) => <div className="history-hole" key={p.name}>
-                  <span>
-                    {p.name}
-                  </span>
-                  {sortedHoleCards(p.cards).map((c: number, i: number) => <Card key={i} value={c} small />)}
-                </div>)}
-                <div className="history-actions">
-                  {h.actions.map((a: string, i: number) => <div key={i}>
-                    {a}
-                  </div>)}
-                </div>
-              </div>
-            </details>)}
-          </div>}
+          <LiveHandHistory key={room.code} code={room.code} recent={room.history} historyCount={room.historyCount} />
         </>}
 
       </section>

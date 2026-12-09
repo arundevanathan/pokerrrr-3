@@ -17,7 +17,7 @@ function browser(t, handler, socketCommand) {
   const stored = new Map(), sockets = [];
   const room = {code:'ABC234', version:4,handStartedAt:123};
   const state = {protocol:4,type:'state',lobby:{activeGame:{code:room.code,joined:true}},room};
-  const statuses=[], updates=[], notices=[]; let expired=0;
+  const statuses=[], updates=[], notices=[], socketStates=[]; let expired=0;
   class FakeSocket {
     static OPEN=1; static CLOSED=3;
     readyState=1;
@@ -34,9 +34,9 @@ function browser(t, handler, socketCommand) {
   for(const [k,value] of Object.entries(vars))Object.defineProperty(globalThis,k,{value,writable:true,configurable:true});
   t.mock.timers.enable({apis:['setTimeout','setInterval','Date'],now:100000});
   const client=new PokerClient(host);
-  const stop=client.connect(s=>updates.push(s),s=>statuses.push(s),()=>expired++,undefined,undefined,s=>notices.push(s));
+  const stop=client.connect(s=>updates.push(s),s=>statuses.push(s),()=>expired++,undefined,undefined,s=>notices.push(s),healthy=>socketStates.push(healthy));
   t.after(()=>{stop();t.mock.timers.reset();for(const [k,d]of Object.entries(originals))d?Object.defineProperty(globalThis,k,d):delete globalThis[k];});
-  return {client,room,state,sockets,statuses,updates,notices,stored,get expired(){return expired;}};
+  return {client,room,state,sockets,statuses,updates,notices,socketStates,stored,get expired(){return expired;}};
 }
 test('HTTP reply lost after acceptance: WebSocket reuses command ID, applies once and unlocks',async t=>{
   const receipts=new Map();let applied=0;const ids=[];
@@ -334,4 +334,66 @@ test('late older snapshots never roll the published table backwards', async t =>
   f.sockets[0].emit({...f.state, room:{...f.room, version:10}});
   f.sockets[0].emit({...f.state, room:{...f.room, version:8}});
   assert.equal(f.updates.at(-1).room.version, 10);
+});
+
+test('wake with a fresh socket uses one resync and skips both HTTP reads',async t=>{
+  const requests=[];
+  const f=browser(t,async url=>{requests.push(url);});
+  await settle();
+  f.sockets[0].emit({...f.state,room:{...f.room,phase:'turn'}});
+  let refreshes=0;
+  const socket=f.sockets[0], original=socket.send.bind(socket);
+  socket.send=raw=>{if(JSON.parse(raw).type==='resync')refreshes++;original(raw);};
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(501);
+  await settle();
+  assert.equal(refreshes,1);
+  assert.deepEqual(requests,[]);
+});
+test('wake coalesces events, and missed socket resync uses just the known table HTTP snapshot',async t=>{
+  const requests=[];
+  const f=browser(t,async url=>{
+    requests.push(url);
+    if(url.includes('api/poker')) return {data:{...f.room,version:5,phase:'turn'}};
+  });
+  await settle();
+  let refreshes=0;
+  const socket=f.sockets[0], original=socket.send.bind(socket);
+  socket.send=raw=>{if(JSON.parse(raw).type==='resync'){refreshes++;return;}original(raw);};
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(499); await settle();
+  assert.deepEqual(requests,[]);
+  t.mock.timers.tick(2); await settle();
+  assert.equal(refreshes,1);
+  assert.deepEqual(requests,['/api/poker?code=ABC234']);
+  assert.equal(f.updates.at(-1).room.version,5);
+  assert.equal(f.statuses.at(-1),'connected');
+});
+
+test('HTTP catch-up does not falsely mark the live socket healthy',async t=>{
+  const f=browser(t,async()=>undefined);
+  await settle();
+  assert.deepEqual(f.socketStates,[true]);
+  f.sockets[0].close();
+  await settle();
+  assert.equal(f.statuses.at(-1),'connected');
+  assert.deepEqual(f.socketStates,[true,false]);
+});
+test('recent healthy socket ack time avoids starting an unnecessary HTTP hedge',async t=>{
+  let posts=0;
+  const f=browser(t,async (_url,options)=>{ if(options.method==='POST') posts++; },(socket,input)=>{
+    setTimeout(()=>socket.emit({protocol:4,type:'command_result',commandId:input.commandId,
+      snapshot:{code:input.code,version:5}}),220);
+  });
+  await settle();
+  const send=()=>f.client.send({type:'check',code:f.room.code},{...f.room,bettingDecision:'current-decision'});
+  const first=send(); await settle(); t.mock.timers.tick(220); await first;
+  const socket=f.sockets[0], original=socket.send.bind(socket);
+  socket.send=raw=>{const message=JSON.parse(raw); if(message.type!=='command') return original(raw);
+    setTimeout(()=>socket.emit({protocol:4,type:'command_result',commandId:message.input.commandId,
+      snapshot:{code:f.room.code,version:6}}),350); };
+  const second=send(); await settle(); t.mock.timers.tick(351); await second;
+  assert.equal(posts,0);
 });

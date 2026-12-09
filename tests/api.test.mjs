@@ -36,7 +36,7 @@ export async function runApiSuite(base, restart, environment = 'staging') {
   localTarget(base);
   const [host, friend, observer] = testPlayers.map(p => p.id),
     cookies = new Map();
-  for (const path of ['/api/club-accounting', '/api/history', '/api/hand-history?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
+  for (const path of ['/api/club-accounting', '/api/history', '/api/hand-history?code=ABC234', '/api/past-game-hands?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
     const deniedHistory = await request(new URL(path, base));
     assert.equal(deniedHistory.status, 401);
     await deniedHistory.arrayBuffer();
@@ -100,11 +100,12 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     });
     assert.equal(status, headers.Cookie ? 403 : 401);
   }
-  async function api(token, input, code) {
+  async function api(token, input, code, presence = false) {
     const res = await request(new URL(input ? '/api/poker' : `/api/poker?code=${code}`, base), {
       method: input ? 'POST' : 'GET',
       headers: {
         Cookie: cookies.get(token),
+        ...(presence && {'X-Poker-Presence': 'poll'}),
         ...(input && {
           'Content-Type': 'application/json'
         })
@@ -157,9 +158,9 @@ export async function runApiSuite(base, restart, environment = 'staging') {
   }));
   room = await api(host, null, code);
   const peers = [];
-  async function peer(token) {
+  async function peer(token, compact = false) {
     const messages = [];
-    const socket = new WebSocket(new URL('/api/poker/socket', base).href.replace('http:', 'ws:'), {
+    const socket = new WebSocket(new URL(compact ? '/api/poker/socket?view=compact' : '/api/poker/socket', base).href.replace('http:', 'ws:'), {
       handshakeTimeout: 10_000,
       headers: {
         Cookie: cookies.get(token),
@@ -197,6 +198,26 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     let h = await peer(host);
     const f = await peer(friend);
     console.log('Verified player login, shared lobby and private socket snapshots.');
+    const viewers = [h, f, unseated];
+    // Flush any existing join/presence frames on every socket before taking a baseline.
+    await Promise.all(viewers.map(async client => {
+      const start = client.messages.length;
+      client.socket.send(JSON.stringify({protocol:4,type:'resync'}));
+      await waitFor(() => client.messages.slice(start).find(m => m.type === 'state'));
+    }));
+    const cutoffs = viewers.map(client => client.messages.length);
+    const reads = await Promise.all([host, friend, observer, host, friend, observer].map(
+      token => api(token, null, code, token === observer)));
+    assert.ok(reads.every(r => r.version === reads[0].version));
+    // A pong is ordered after any push already enqueued on that socket.
+    await Promise.all(viewers.map(async (client, index) => {
+      client.socket.send(JSON.stringify({protocol:4,type:'ping'}));
+      await waitFor(() => client.messages.slice(cutoffs[index]).find(m => m.type === 'pong'));
+      assert.equal(client.messages.slice(cutoffs[index]).filter(m => m.type === 'state').length, 0);
+    }));
+    console.log('Verified six concurrent read-only snapshots produce zero peer state frames.');
+    // Only the observer needed an HTTP presence lease for this check. Host must
+    // still transition to disconnected on socket close in the following test.
     // A closed socket changes presence, never seating or the chip ledger.
     const beforeDisconnect = await api(friend, null, code);
     assert.equal(beforeDisconnect.players.find(p => p.name === 'Integration Host').disconnected, false);
@@ -316,8 +337,8 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       }
     }
     const liveHost = restart ? await peer(host) : h,
-      liveFriend = restart ? await peer(friend) : f,
       liveObserver = restart ? await peer(observer) : unseated;
+    let liveFriend = restart ? await peer(friend) : f;
     const oldCookie = cookies.get(host);
     await login(host, '0123');
     const secondDevice = cookies.get(host),
@@ -348,6 +369,30 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     assert.equal(resumed.player.id, host);
     assert.equal((await api(host, null, code)).me, host);
     console.log('Verified PIN rotation, other-device revocation and current-session continuity.');
+    // Slow multipart delivery in a private fixture must not occupy the live FIFO.
+    const encoder = new TextEncoder();
+    let finishUpload;
+    const delayedBody = new ReadableStream({type:'bytes',start(controller) {
+      controller.enqueue(encoder.encode('{"codes":['));
+      finishUpload = () => { controller.enqueue(encoder.encode(JSON.stringify(code)+']}')); controller.close(); };
+    }});
+    const slowExport = request(new URL('/api/hand-history', base), {
+      method:'POST', duplex:'half', headers:{Cookie:cookies.get(observer),'Content-Type':'application/json'},
+      body:delayedBody
+    }).then(response => response.status, () => null);
+    let timeout;
+    try {
+      await sleep(120);
+      const prior = await api(host, null, code);
+      const sent = commandEnvelope({type:'set_away',code,away:true}, prior);
+      const accepted = await Promise.race([api(host,sent),new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(new Error('Live command waited behind a background export')),1500);
+      })]);
+      assert.ok(accepted.players.find(p=>p.id===host).away);
+      room = await api(host,commandEnvelope({type:'set_away',code,away:false},accepted));
+    } finally { clearTimeout(timeout); finishUpload(); }
+    assert.equal(await slowExport,404, 'Current unclosed table cannot be exported');
+    console.log('Verified a slow authenticated archive upload does not queue behind the live command or block it.');
     const layoutCheck = await request(new URL('/layout-check', base));
     assert.equal(layoutCheck.status, environment === 'production' ? 404 : 200);
     await layoutCheck.arrayBuffer();
@@ -384,6 +429,12 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       assert.equal(privateHost.players.find(p => p.name === 'Integration Friend').cards, undefined);
       assert.equal(privateFriend.players.find(p => p.name === 'Integration Host').cards, undefined);
       let steps = 0;
+      if (i === 0) {
+        const before = liveHost.messages.length;
+        liveFriend.socket.terminate();
+        await waitFor(()=> liveHost.messages.slice(before).find(m =>
+          m.room?.players.find(p=>p.name==='Integration Friend')?.disconnected));
+      }
       while (['preflop', 'flop', 'turn', 'river'].includes(room.phase)) {
         assert.ok(++steps < 40);
         const actor = room.turn === host ? host : friend,
@@ -392,6 +443,16 @@ export async function runApiSuite(base, restart, environment = 'staging') {
           type: i === 2 ? own.legal.call ? 'call' : 'check' : 'fold',
           code
         }, own));
+        if (i === 0 && steps === 1) {
+          const committed = room.version;
+          await waitFor(() => liveHost.messages.find(m => m.room?.version === committed));
+          await waitFor(() => liveObserver.messages.find(m => m.room?.version === committed));
+          const catchup = await api(friend, null, code, true);
+          assert.equal(catchup.version, committed);
+          liveFriend = await peer(friend);
+          assert.equal(liveFriend.messages.find(m=>m.type==='state').room.version, committed);
+          console.log('Verified connected clients receive the new decision while a disconnected peer catches up by HTTP and rejoins.');
+        }
         room = await api(host, null, code);
       }
       assert.equal(room.phase, 'showdown');
@@ -403,6 +464,28 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     }
     assert.equal(games.size, 3);
     assert.equal(room.history.length, 7);
+    const readCompact = await request(new URL(`/api/poker?code=${code}`, base), {
+      headers: {Cookie: cookies.get(observer), 'X-Poker-View':'compact'}
+    });
+    assert.equal(readCompact.status, 200);
+    const small = await readCompact.json();
+    assert.equal(small.historyCount, 7);
+    assert.deepEqual(small.history.map(h => h.number), room.history.slice(0,2).map(h => h.number));
+    assert.ok(!('deck' in small) && !('handAudit' in small));
+    const slimPeer = await peer(observer, true);
+    const slimPush = slimPeer.messages.find(m => m.type === 'state').room;
+    assert.equal(slimPush.historyCount, 7);
+    assert.equal(slimPush.history.length, 2);
+    slimPeer.socket.close();
+    const oldPage = await request(new URL(`/api/table-hands?code=${code}&before=${small.history.at(-1).number}`, base), {
+      headers: {Cookie: cookies.get(observer)}
+    });
+    assert.equal(oldPage.status, 200);
+    const older = await oldPage.json();
+    assert.deepEqual(older.hands.map(h => h.number), room.history.slice(2).map(h => h.number));
+    assert.equal(older.nextBefore, null);
+    assert.ok(older.hands.every(h => !('audit' in h) && !('deck' in h)));
+    console.log('Verified compact live HTTP/socket history, compatibility, and on-demand older hands.');
     // No incoming requests or socket pings: the alarm alone must finish a turn.
     await sleep(Math.max(0, room.payoutFinishedAt - Date.now() + 50));
     room = await api(host, commandEnvelope({
@@ -461,6 +544,20 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     })).json();
     assert.equal(participantHistory.viewerKey, await historyPlayerKey(host));
     assert.ok(participantHistory.games[0].players.some(p => p.key === participantHistory.viewerKey));
+    const visibleHands = await request(new URL(`/api/past-game-hands?code=${code}`, base), { headers });
+    assert.equal(visibleHands.status, 200);
+    assert.match(visibleHands.headers.get('Cache-Control'), /no-store/);
+    const archivedHands = await visibleHands.json();
+    assert.equal(archivedHands.expectedHands, room.completed);
+    assert.deepEqual(archivedHands.hands.map(h => h.number), room.history.map(h => h.number));
+    assert.deepEqual(archivedHands.hands.map(h => h.showdown), room.history.map(h => h.showdown));
+    for (const h of archivedHands.hands) {
+      assert.equal(h.audit, undefined);
+      assert.equal(h.deck, undefined);
+      assert.ok(h.result.every(result => !('id' in result)));
+    }
+    const invalidHandCode = await request(new URL('/api/past-game-hands?code=invalid', base), { headers });
+    assert.equal(invalidHandCode.status, 400);
     // Signed-in observers can export the whole club, with no private hero cards.
     for (const selection of [{ codes: [code] }, { from: indiaDate(room.closedAt), to: indiaDate(room.closedAt) }]) {
       const exported = await request(new URL('/api/hand-history', base), {

@@ -1670,6 +1670,18 @@ th:first-child,td:first-child {
   gap: 10px;
 }
 
+.history-list summary > .history-summary-hand {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.history-summary-winners { overflow-wrap: anywhere; }
+.history-summary-winners strong { color: #f0ddae; }
+.history-summary-pot { flex: none; white-space: nowrap; }
+
 .history-list summary b {
   color: var(--gold);
   font-weight: 500;
@@ -6071,3 +6083,31 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 .seat-state.timeout-warning { color: #ffcf73; }
 dialog.seat-dialog { margin: auto; color: inherit; }
 dialog.seat-dialog::backdrop { background: rgb(0 0 0 / .7); }
+
+
+/* Personal time bank sits apart from betting buttons and remains compact on phones. */
+.hand-toolbar .turn-extension {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  flex: none;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #ac925d;
+  border-radius: 8px;
+  background: #322b1b;
+  color: #ffe4a1;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.hand-toolbar .turn-extension span { font-size: 11px; font-weight: 500; }
+.hand-toolbar .turn-extension:hover:not(:disabled) { background: #4a3a1c; }
+.hand-toolbar .turn-extension:disabled { opacity: .5; }
+.past-game-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}

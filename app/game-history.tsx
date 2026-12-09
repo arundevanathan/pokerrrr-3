@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { reactionsEnabled } from '../lib/reactions.mjs';
 import { useSocial } from '../lib/client/use-social';
 import { ChatDrawer } from './table-chat';
+import { HandHistoryList } from './hand-history-list';
 import { showTestTools } from '../lib/client/environment';
 import { currentSettlementWeek } from '../lib/game-history.mjs';
 const fmt = (n: number) => new Intl.NumberFormat('en-IN', {
@@ -36,6 +37,7 @@ export function GameHistory({
     [demoAvailable, setDemoAvailable] = useState(false);
   const [viewerKey, setViewerKey] = useState<string | null>(null),
     [selected, setSelected] = useState<any>(null),
+    [handsOpen, setHandsOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
     [exportMode, setExportMode] = useState<'games' | 'dates'>('games'),
     [exportFormat, setExportFormat] = useState<'csv' | 'pokerstars'>('csv'),
@@ -78,12 +80,18 @@ export function GameHistory({
     setExportGames([]);
     setGames([]);
     setSelected(null);
+    setHandsOpen(false);
     setCursor(null);
     void load();
     return () => {
       historyRequest.current?.abort();
     };
   }, [demo, refreshKey]);
+  function closeResults() {
+    archiveSocial.closeHistory();
+    setHandsOpen(false);
+    setSelected(null);
+  }
   async function exportHands(event: React.FormEvent) {
     event.preventDefault();
     setExportError('');
@@ -210,37 +218,67 @@ export function GameHistory({
       </button>}
     </>}
 
-    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}>
+    {selected && <div className="modal-backdrop" onClick={closeResults}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="game-results-heading" onClick={e => e.stopPropagation()}>
-        <button className="modal-close icon-button" aria-label="Close game results" onClick={() => setSelected(null)}>×</button>
-        {reactionsEnabled(process.env.NEXT_PUBLIC_APP_ENV) && !demo && <button className="secondary" onClick={() => archiveSocial.openHistory()}>View Game Chat</button>}
-        <h2 id="game-results-heading">Game Results{demo ? ' · Simulated' : ''}</h2>
-        <p>
-          {date(selected.closedAt)}
-        </p>
-        <table>
-          <thead>
-            <tr>
-              <th>Player</th>
-              <th>Win / Loss · chips</th>
-            </tr>
-          </thead>
-          <tbody>
-            {selected.players.map((p: any) => <tr key={p.key}>
-              <td>
-                {p.name}
-              </td>
-              <td className={p.net > 0 ? 'positive' : p.net < 0 ? 'negative' : ''}>
-                {fmt(p.net)}
-              </td>
-            </tr>)}
-          </tbody>
-        </table>
+        <button className="modal-close icon-button" aria-label={handsOpen ? "Close hand history" : "Close game results"} onClick={closeResults}>×</button>
+        <h2 id="game-results-heading">{handsOpen ? 'Hand History' : 'Game Results'}{demo ? ' · Simulated' : ''}</h2>
+        <p>{date(selected.closedAt)}</p>
+        {handsOpen ? <>
+          <button className="secondary" onClick={() => setHandsOpen(false)}>Back to Game Results</button>
+          <PastGameHands key={selected.code} code={selected.code} />
+        </> : <>
+          {!demo && <div className="past-game-history-actions">
+            {reactionsEnabled(process.env.NEXT_PUBLIC_APP_ENV) && <button className="secondary" onClick={() => archiveSocial.openHistory()}>View Game Chat</button>}
+            <button className="secondary" onClick={() => setHandsOpen(true)}>Show Hand History</button>
+          </div>}
+          <table>
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Win / Loss · chips</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selected.players.map((p: any) => <tr key={p.key}>
+                <td>
+                  {p.name}
+                </td>
+                <td className={p.net > 0 ? 'positive' : p.net < 0 ? 'negative' : ''}>
+                  {fmt(p.net)}
+                </td>
+              </tr>)}
+            </tbody>
+          </table>
+        </>}
       </section>
     </div>}
 
     {selected && archiveSocial.historyOpen && <ChatDrawer key={selected.code} room={{ ...selected, phase: 'closed' }} social={archiveSocial} myTurn={false} />}
   </section>;
+}
+function PastGameHands({ code }: { code: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [archive, setArchive] = useState<{ hands: any[]; expectedHands?: number } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    read(`/api/past-game-hands?${new URLSearchParams({ code })}`, controller.signal)
+      .then(body => { if (!controller.signal.aborted) setArchive(body); })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [code, attempt]);
+
+  if (error) return <div className="error" role="alert">{error} <button className="text-button" onClick={() => {
+    setError('');
+    setAttempt(old => old + 1);
+  }}>Retry</button></div>;
+  if (!archive) return <p role="status">Loading hands…</p>;
+  const incomplete = archive.expectedHands !== undefined && archive.hands.length < archive.expectedHands;
+  if (incomplete && !archive.hands.length) return <p>Hand details weren’t saved for this game.</p>;
+  return <>
+    {incomplete && <p>Showing {archive.hands.length} of {archive.expectedHands} hands. The other hand details weren’t saved.</p>}
+    <HandHistoryList hands={archive.hands} />
+  </>;
 }
 function download(file: File) {
   const url = URL.createObjectURL(file),

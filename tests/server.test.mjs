@@ -551,3 +551,117 @@ test('saving ordinary actions preserves active pointer without rewriting it', as
   await storage.transaction(tx => service.save(tx, previous, structuredClone(previous)));
   assert.equal(pointerWrites, 1, 'Missing pointer is restored atomically');
 });
+
+test('extra time adds 15s to the current deadline, re-arms the alarm, and is capped per player across hands', async () => {
+  const f = await fixture();
+  const now = Date.now();
+  await f.send(f.players[0], 'deal', {}, now);
+  const opening = await Promise.all(f.players.map(id => f.service.snapshot(id, f.code)));
+  const actor = opening.findIndex(room => room.legal);
+  const me = f.players[actor], other = f.players[1 - actor];
+  assert.equal(opening[actor].extraTimeLeft, 3);
+  await assert.rejects(f.send(other, 'extend_turn', {}, now + 1), /betting decision required/);
+  let current = opening[actor];
+  for (let spent = 1; spent <= 3; spent++) {
+    const input = commandEnvelope({ type: 'extend_turn', code: f.code }, current);
+    const oldDeadline = current.deadline;
+    const replies = await Promise.all([f.service.execute(me, input, now + spent), f.service.execute(me, input, now + spent)]);
+    const { snapshot } = replies.find(r => !r.replayed);
+    assert.equal(replies.filter(r => r.replayed).length, 1);
+    assert.equal(snapshot.extraTimeLeft, 3 - spent);
+    assert.equal(snapshot.deadline, oldDeadline + 15000);
+    assert.equal(snapshot.turnExtraMs, spent * 15000);
+    assert.equal(snapshot.actionSeq, current.actionSeq);
+    assert.deepEqual(snapshot.legal, current.legal);
+    assert.equal(await f.storage.getAlarm(), snapshot.deadline);
+    await assert.rejects(f.service.execute(me, { ...input, commandId: crypto.randomUUID() }, now + spent), /betting decision has changed/);
+    current = snapshot;
+  }
+  await assert.rejects(f.send(me, 'extend_turn', {}, now + 5), /used all three/);
+  const observer = await f.service.snapshot(other, f.code);
+  assert.equal(observer.extraTimeLeft, 3);
+  assert.equal(observer.deadline, current.deadline);
+  assert.equal(observer.players.some(p => Object.hasOwn(p, 'extraTimeUsed')), false);
+  await f.service.advance(opening[actor].deadline);
+  assert.equal((await f.service.snapshot(me, f.code)).turn, me);
+  await f.send(me, 'fold', {}, opening[actor].deadline + 1);
+  const finished = await f.service.snapshot(me, f.code);
+  await f.send(f.players[0], 'deal', {}, finished.payoutFinishedAt + 1);
+  const next = await new TableService(f.storage).snapshot(me, f.code);
+  assert.equal(next.extraTimeLeft, 0);
+  assert.equal(next.turnExtraMs, 0);
+  assert.equal((await f.service.snapshot(other, f.code)).extraTimeLeft, 3);
+});
+test('a late or stale time extension cannot spend a credit on a later decision', async () => {
+  const f = await fixture();
+  const now = Date.now();
+  await f.send(f.players[0], 'deal', {}, now);
+  const actor = (await f.service.snapshot(f.players[0], f.code)).legal ? f.players[0] : f.players[1];
+  const room = await f.service.snapshot(actor, f.code);
+  const late = commandEnvelope({ type: 'extend_turn', code: f.code }, room);
+  await assert.rejects(f.service.execute(actor, late, room.deadline), /betting decision has changed/);
+  assert.equal((await f.service.snapshot(actor, f.code)).extraTimeLeft, 3);
+  await f.send(actor, room.legal.call ? 'call' : 'check', {}, room.deadline - 1);
+  await assert.rejects(f.service.execute(actor, late, room.deadline + 1), /betting decision has changed/);
+  assert.equal((await f.service.snapshot(actor, f.code)).extraTimeLeft, 3);
+});
+test('all eligible players can vote on the same displayed runout prompt', async () => {
+  const { storage, service, players, code, send } = await fixture();
+  await send(players[0], 'deal');
+  let r = await storage.get(`room:${code}`);
+  const first = r.turn;
+  const legal = (await service.snapshot(first, code)).legal;
+  await send(first, 'raise', { amount: legal.max });
+  r = await storage.get(`room:${code}`);
+  await send(r.turn, 'call');
+  r = await storage.get(`room:${code}`);
+  assert.equal(r.phase, 'runout_vote');
+  const envelopes = await Promise.all(players.map(async player => commandEnvelope(
+    { type: 'runout_vote', code, choice: 2 }, await service.snapshot(player, code))));
+  assert.equal(envelopes[0].version, envelopes[1].version);
+  const [firstVote, secondVote] = await Promise.all(players.map((player, i) =>
+    service.execute(player, envelopes[i], r.runVote.opensAt + 20)));
+  assert.ok(secondVote.ack.version > firstVote.ack.version);
+  const replay = await service.execute(players[0], envelopes[0], r.runVote.opensAt + 30);
+  assert.equal(replay.replayed, true);
+  const olderOwnVote = {...envelopes[0], commandId: crypto.randomUUID(), choice: 1};
+  await assert.rejects(service.execute(players[0], olderOwnVote, r.runVote.opensAt + 30), {status:409});
+  const wrongHand = {...envelopes[0], commandId: crypto.randomUUID(), handId: 0};
+  await assert.rejects(service.execute(players[0], wrongHand, r.runVote.opensAt + 30), {status:409});
+  const current = await service.snapshot(players[0], code);
+  assert.equal('updatedVersion' in current.runVote.voters[0], false);
+  const lateVote = commandEnvelope({type:'runout_vote', code, choice:1}, current);
+  await assert.rejects(service.execute(players[0], lateVote, r.runVote.deadline), /vote is closed/);
+  await service.advance(r.runVote.deadline);
+  assert.equal((await storage.get(`room:${code}`)).runCount, 2);
+});
+
+test('only game-changing advances request a state broadcast', async () => {
+  const { storage, service, players, code, send } = await fixture();
+  assert.equal(await service.advance(), null);
+  await send(players[0], 'deal');
+  const before = await storage.get(`room:${code}`);
+  assert.equal(await service.advance(before.deadline - 1), null);
+  assert.equal((await storage.get(`room:${code}`)).version, before.version);
+  assert.equal(await service.advance(before.deadline), code);
+  assert.ok((await storage.get(`room:${code}`)).version > before.version);
+});
+
+test('compact snapshots carry two hands; history is authorized and cursor-paged', async () => {
+  const {storage, service, players, code} = await fixture();
+  const raw = await storage.get(`room:${code}`);
+  raw.history = Array.from({length:30}, (_, index) => ({number:30-index, board:[], result:[], showdown:[]}));
+  await storage.put(`room:${code}`, raw);
+  const ordinary = await service.snapshot(players[0], code);
+  const compact = await service.snapshot(players[0], code, true);
+  assert.equal(ordinary.history.length, 30);
+  assert.equal(compact.historyCount, 30);
+  assert.deepEqual(compact.history.map(h => h.number), [30,29]);
+  const earlier = await service.tableHands(players[0], code, 29);
+  assert.equal(earlier.hands.length, 20);
+  assert.equal(earlier.nextBefore, 9);
+  const last = await service.tableHands(players[0], code, earlier.nextBefore);
+  assert.equal(last.hands.length, 8);
+  assert.equal(last.nextBefore, null);
+  assert.deepEqual([...compact.history, ...earlier.hands, ...last.hands].map(h=>h.number), ordinary.history.map(h=>h.number));
+});

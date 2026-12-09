@@ -1,4 +1,4 @@
-import { commandEnvelope, isBet, parseCommand, PROTOCOL_VERSION } from '../protocol/poker.mjs';
+import { commandEnvelope, usesBettingDecision, parseCommand, PROTOCOL_VERSION } from '../protocol/poker.mjs';
 type Snapshot = { code: string; version: number; handStartedAt?: number } & Record<string, any>;
 export type Connection = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 type TableState = { lobby: any; room: Snapshot | null };
@@ -6,6 +6,7 @@ const RATE_LIMIT_RETRY_MS = 5000;
 const BET_HTTP_FALLBACK_MS = 250;
 const STATE_STALE_MS = 6000;
 const STATE_AUDIT_MS = 12000;
+const RESYNC_HTTP_DELAY_MS = 500;
 export class PokerClient {
   private socket?: WebSocket;
   private replies = new Map<string, { resolve: (value: Snapshot) => void; reject: (error: any) => void }>();
@@ -14,7 +15,21 @@ export class PokerClient {
   private changed?: (accepted?: Snapshot) => void;
   private roomCode = '';
   private retryAfter = 0;
+  private socketAckMs: number | undefined;
+  private readonly measureClient = typeof location !== 'undefined' &&
+    (location.hostname?.startsWith('dunzo-club-staging.') || Math.random() < .02);
+  private perfCounts = new Map<string, number>();
   constructor(private playerId: string) { }
+  private finishTiming(name: 'http_snapshot' | 'http_command' | 'socket_ack' | 'socket_parse' | 'state_dispatch', start: number) {
+    if (!this.measureClient || typeof performance.measure !== 'function') return;
+    try {
+      const id = 'dunzo:' + name;
+      const count = (this.perfCounts.get(id) || 0) + 1;
+      if (count >= 32) performance.clearMeasures(id);
+      this.perfCounts.set(id, count >= 32 ? 1 : count);
+      performance.measure(id, {start, end:performance.now()});
+    } catch { /* Browser timing support never gates a live action. */ }
+  }
   static async auth(path: string, body?: Record<string, unknown>) {
     const response = await fetch(`/api/${path}`, {
       ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
@@ -25,12 +40,14 @@ export class PokerClient {
     return result;
   }
   private async request(input?: Record<string, any>, code?: string, presence = false) {
+    const started = performance.now();
     const response = await fetch(input ? '/api/poker' : `/api/poker?code=${encodeURIComponent(code || '')}`, {
       method: input ? 'POST' : 'GET',
-      headers: { ...(input && { 'Content-Type': 'application/json' }), ...(presence && { 'X-Poker-Presence': 'poll' }) },
+      headers: { 'X-Poker-View': 'compact', ...(input && { 'Content-Type': 'application/json' }), ...(presence && { 'X-Poker-Presence': 'poll' }) },
       ...(input && { body: JSON.stringify(input) }), signal: AbortSignal.timeout(4000)
     });
     const data = await response.json() as Snapshot & { error?: string; snapshot?: Snapshot };
+    this.finishTiming(input ? 'http_command' : 'http_snapshot',started);
     if (!response.ok) throw Object.assign(new Error(data.error || 'Could not reach the table'), { status: response.status, snapshot: data.snapshot });
     return data;
   }
@@ -56,7 +73,7 @@ export class PokerClient {
   private clearSupersededBet(room: Snapshot | null) {
     if (!room || this.delivery) return false;
     const input = this.pendingCommand();
-    if (!input || !isBet(input.type) ||
+    if (!input || !usesBettingDecision(input.type) ||
         input.code !== room.code || !Number.isSafeInteger(input.version) || room.version <= input.version) return false;
     if (input.decision && input.handId === room.handStartedAt && input.decision === room.bettingDecision) return false;
     localStorage.removeItem(this.pendingKey);
@@ -79,9 +96,17 @@ export class PokerClient {
   private socketRequest(input: Record<string, any>): Promise<Snapshot> {
     if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('Live connection unavailable'));
     return new Promise((resolve, reject) => {
+      const started = Date.now();
+      const perfStarted = performance.now();
       const timer = setTimeout(() => { this.replies.delete(input.commandId); reject(new Error('Live reply timed out')); }, 4000);
       this.replies.set(input.commandId, {
-        resolve: value => { clearTimeout(timer); resolve(value); },
+        resolve: value => {
+          clearTimeout(timer);
+          const elapsed = Math.max(0, Date.now() - started);
+          this.finishTiming('socket_ack',perfStarted);
+          this.socketAckMs = this.socketAckMs == null ? elapsed : this.socketAckMs * .75 + elapsed * .25;
+          resolve(value);
+        },
         reject: error => { clearTimeout(timer); reject(error); }
       });
       try { this.socket!.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'command', input })); }
@@ -125,7 +150,8 @@ export class PokerClient {
       };
     });
     if (this.socket?.readyState === WebSocket.OPEN) {
-      fallback = setTimeout(() => startHttp(), BET_HTTP_FALLBACK_MS);
+      const hedgeDelay = Math.max(BET_HTTP_FALLBACK_MS, Math.min(750, Math.ceil((this.socketAckMs ?? 0) * 2)));
+      fallback = setTimeout(() => startHttp(), hedgeDelay);
       this.resumeBetSocket?.();
     } else startHttp();
     const result = (attempt: Promise<Snapshot>) => attempt.then(
@@ -178,8 +204,14 @@ export class PokerClient {
   }
   connect(update: (state: TableState) => void, status: (state: Connection) => void, expired: () => void,
     reaction?: (event: any, serverTime: number) => void, social?: (entry: any) => void,
-    recovered?: (message: string) => void) {
+    recovered?: (message: string) => void, liveSocket?: (healthy: boolean) => void) {
     let stopped = false, retry: ReturnType<typeof setTimeout> | undefined, attempts = 0;
+    let resyncTimer: ReturnType<typeof setTimeout> | undefined, lastResume = -Infinity;
+    let socketReady = false;
+    const setSocketReady = (healthy: boolean) => {
+      if (socketReady !== healthy) { socketReady = healthy; liveSocket?.(healthy); }
+    };
+    const clearResync = () => { clearTimeout(resyncTimer); resyncTimer = undefined; };
     let lastContact = 0, lastStateAt = 0, lastHttpSnapshot = 0, lastPoll = 0, polling = false, recovering = false, dialing = false, authChecking = false;
     let lastLobby: any = { activeGame: null }, latestRoom: Snapshot | null = null, waitingForCommand = false;
     const publish = (state: TableState) => {
@@ -192,7 +224,9 @@ export class PokerClient {
           lastStateAt = Date.now();
         } else state = { ...state, room: latestRoom };
       }
+      const dispatch = performance.now();
       update(state);
+      this.finishTiming('state_dispatch',dispatch);
       if (this.clearSupersededBet(latestRoom)) recovered?.('Table updated. Check the current action before playing.');
       waitingForCommand = this.hasPending();
       status(waitingForCommand ? 'reconnecting' : 'connected');
@@ -237,28 +271,35 @@ export class PokerClient {
       }
     };
     const dial = () => {
-      if (stopped || dialing || this.socket?.readyState === WebSocket.OPEN) return;
+      if (stopped || dialing || !navigator.onLine || this.socket?.readyState === WebSocket.OPEN) return;
       dialing = true;
       unavailable();
       const url = new URL('/api/poker/socket', location.href);
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url.searchParams.set('view', 'compact');
       // The socket authenticates its own cookie; an HTTP outage must not gate it.
       const socket = new WebSocket(url);
       this.socket = socket;
+      const openedAt = Date.now();
       const opening = setTimeout(() => socket.close(), 6000);
       socket.onmessage = event => {
         if (stopped || this.socket !== socket) return;
         try {
+          const parse = performance.now();
           const message = JSON.parse(event.data);
+          if (message.type === 'state') this.finishTiming('socket_parse',parse);
           if (message.protocol !== PROTOCOL_VERSION) { socket.close(); return; }
           clearTimeout(opening);
-          lastContact = Date.now(); attempts = 0;
+          lastContact = Date.now();
           if (message.type === 'command_result') {
             const reply = this.replies.get(message.commandId);
             this.replies.delete(message.commandId);
             if (message.error) reply?.reject(Object.assign(new Error(message.error), { status: message.status, snapshot: message.snapshot }));
             else reply?.resolve(message.snapshot);
           } else if (message.type === 'state' && (!message.room || Number.isSafeInteger(message.room.version))) {
+            const fresh = !this.roomCode || message.room?.code === this.roomCode &&
+              (!latestRoom || latestRoom.code !== message.room.code || message.room.version >= latestRoom.version);
+            if (fresh) { clearResync(); setSocketReady(navigator.onLine); }
             publish(message);
             this.resumeBetSocket?.();
           }
@@ -271,18 +312,22 @@ export class PokerClient {
         clearTimeout(opening);
         if (this.socket !== socket) return;
         this.socket = undefined; dialing = false;
+        setSocketReady(false);
+        clearResync();
         for (const reply of this.replies.values()) reply.reject(new Error('Live connection interrupted'));
         this.replies.clear();
         if (stopped) return;
         unavailable();
         if (event.code === 1008) void checkSession();
-        retry = setTimeout(dial, Math.min(10000, 500 * 2 ** Math.min(attempts++, 5)) + Math.random() * 250);
+        if (Date.now() - openedAt >= 15000) attempts = 0;
+        retry = setTimeout(() => { retry = undefined; dial(); },
+          Math.min(10000, 500 * 2 ** Math.min(attempts++, 5)) + Math.random() * 250);
         void poll();
       };
       socket.onerror = () => socket.close();
     };
     const poll = async () => {
-      if (stopped || polling || Date.now() - lastPoll < 2500) return;
+      if (stopped || polling || !navigator.onLine || Date.now() - lastPoll < 2500) return;
       polling = true; lastPoll = Date.now();
       try {
         // Recover a known table first: a slow lobby must not delay an active turn.
@@ -293,6 +338,8 @@ export class PokerClient {
           lastHttpSnapshot = Date.now();
           publish({ lobby: lastLobby, room });
           void recover();
+          // An open known table doesn't need a duplicate lobby read or render.
+          if (lastLobby.activeGame?.code === knownCode && room.phase !== 'closed') return;
         }
         const lobby = await PokerClient.auth('lobby');
         if (stopped) return;
@@ -307,31 +354,33 @@ export class PokerClient {
     };
     const heartbeat = () => {
       if (stopped) return;
-      if (!navigator.onLine) status('offline');
+      if (!navigator.onLine) { setSocketReady(false); status('offline'); return; }
       if (this.socket?.readyState === WebSocket.OPEN) {
         if (lastContact && Date.now() - lastContact > 10000) { unavailable(); this.socket.close(); }
         else this.socket.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'ping' }));
-      } else if (!dialing) { clearTimeout(retry); dial(); }
+      } else if (!dialing && retry === undefined) { dial(); }
       // Pong/chat traffic proves transport health, not that the table is current.
       // Audit active tables independently, even while the socket keeps talking.
       const active = latestRoom && ['preflop', 'flop', 'turn', 'river', 'runout_vote', 'showdown'].includes(latestRoom.phase);
       const staleState = active && Date.now() - lastStateAt >= STATE_STALE_MS;
       const auditDue = active && Date.now() - lastHttpSnapshot >= STATE_AUDIT_MS;
-      if (!lastContact || Date.now() - lastContact > 6000 || staleState || auditDue || this.hasPending()) void poll();
+      if (resyncTimer === undefined && (!lastContact || Date.now() - lastContact > 6000 || staleState || auditDue || this.hasPending())) void poll();
       void recover();
     };
     const refresh = () => {
+      if (stopped || resyncTimer !== undefined || polling || !navigator.onLine) return;
       lastPoll = 0;
       if (this.socket?.readyState === WebSocket.OPEN) {
+        resyncTimer = setTimeout(() => { resyncTimer = undefined; void poll(); }, RESYNC_HTTP_DELAY_MS);
         try { this.socket.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'resync' })); }
-        catch { this.socket?.close(); }
-      }
-      void poll();
+        catch { clearResync(); this.socket?.close(); }
+      } else void poll();
     };
     const resume = () => {
-      if (document.hidden || !navigator.onLine) return;
+      if (document.hidden || !navigator.onLine || Date.now() - lastResume < 250) return;
+      lastResume = Date.now();
       refresh();
-      heartbeat();
+      if (this.socket?.readyState !== WebSocket.OPEN && !dialing && retry === undefined) dial();
     };
     this.changed = accepted => {
       if (stopped) return;
@@ -345,7 +394,8 @@ export class PokerClient {
     dial();
     return () => {
       stopped = true; this.changed = undefined;
-      clearTimeout(retry); clearInterval(timer); this.socket?.close();
+      setSocketReady(false);
+      clearTimeout(retry); clearResync(); clearInterval(timer); this.socket?.close();
       for (const reply of this.replies.values()) reply.reject(new Error('Connection stopped'));
       this.replies.clear();
       window.removeEventListener('online', resume); window.removeEventListener('offline', heartbeat);
