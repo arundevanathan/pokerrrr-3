@@ -337,8 +337,8 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       }
     }
     const liveHost = restart ? await peer(host) : h,
-      liveFriend = restart ? await peer(friend) : f,
       liveObserver = restart ? await peer(observer) : unseated;
+    let liveFriend = restart ? await peer(friend) : f;
     const oldCookie = cookies.get(host);
     await login(host, '0123');
     const secondDevice = cookies.get(host),
@@ -369,6 +369,30 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     assert.equal(resumed.player.id, host);
     assert.equal((await api(host, null, code)).me, host);
     console.log('Verified PIN rotation, other-device revocation and current-session continuity.');
+    // Slow multipart delivery in a private fixture must not occupy the live FIFO.
+    const encoder = new TextEncoder();
+    let finishUpload;
+    const delayedBody = new ReadableStream({type:'bytes',start(controller) {
+      controller.enqueue(encoder.encode('{"codes":['));
+      finishUpload = () => { controller.enqueue(encoder.encode(JSON.stringify(code)+']}')); controller.close(); };
+    }});
+    const slowExport = request(new URL('/api/hand-history', base), {
+      method:'POST', duplex:'half', headers:{Cookie:cookies.get(observer),'Content-Type':'application/json'},
+      body:delayedBody
+    }).then(response => response.status, () => null);
+    let timeout;
+    try {
+      await sleep(120);
+      const prior = await api(host, null, code);
+      const sent = commandEnvelope({type:'set_away',code,away:true}, prior);
+      const accepted = await Promise.race([api(host,sent),new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(new Error('Live command waited behind a background export')),1500);
+      })]);
+      assert.ok(accepted.players.find(p=>p.id===host).away);
+      room = await api(host,commandEnvelope({type:'set_away',code,away:false},accepted));
+    } finally { clearTimeout(timeout); finishUpload(); }
+    assert.equal(await slowExport,404, 'Current unclosed table cannot be exported');
+    console.log('Verified a slow authenticated archive upload does not queue behind the live command or block it.');
     const layoutCheck = await request(new URL('/layout-check', base));
     assert.equal(layoutCheck.status, environment === 'production' ? 404 : 200);
     await layoutCheck.arrayBuffer();
@@ -405,6 +429,12 @@ export async function runApiSuite(base, restart, environment = 'staging') {
       assert.equal(privateHost.players.find(p => p.name === 'Integration Friend').cards, undefined);
       assert.equal(privateFriend.players.find(p => p.name === 'Integration Host').cards, undefined);
       let steps = 0;
+      if (i === 0) {
+        const before = liveHost.messages.length;
+        liveFriend.socket.terminate();
+        await waitFor(()=> liveHost.messages.slice(before).find(m =>
+          m.room?.players.find(p=>p.name==='Integration Friend')?.disconnected));
+      }
       while (['preflop', 'flop', 'turn', 'river'].includes(room.phase)) {
         assert.ok(++steps < 40);
         const actor = room.turn === host ? host : friend,
@@ -413,6 +443,16 @@ export async function runApiSuite(base, restart, environment = 'staging') {
           type: i === 2 ? own.legal.call ? 'call' : 'check' : 'fold',
           code
         }, own));
+        if (i === 0 && steps === 1) {
+          const committed = room.version;
+          await waitFor(() => liveHost.messages.find(m => m.room?.version === committed));
+          await waitFor(() => liveObserver.messages.find(m => m.room?.version === committed));
+          const catchup = await api(friend, null, code, true);
+          assert.equal(catchup.version, committed);
+          liveFriend = await peer(friend);
+          assert.equal(liveFriend.messages.find(m=>m.type==='state').room.version, committed);
+          console.log('Verified connected clients receive the new decision while a disconnected peer catches up by HTTP and rejoins.');
+        }
         room = await api(host, null, code);
       }
       assert.equal(room.phase, 'showdown');
