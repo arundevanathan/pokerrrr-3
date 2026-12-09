@@ -1,5 +1,5 @@
 import { historyRange, aggregateGames, suggestedPayments, householdPair, historyPlayerKey, publicHistory } from '../lib/game-history.mjs';
-import { newRoom, command, view, tick, legal, bettingDecision, isBustedSeat } from '../lib/poker.mjs';
+import { compactRoomHistory, newRoom, command, view, tick, legal, bettingDecision, isBustedSeat } from '../lib/poker.mjs';
 import { parseCommand, playerToken, roomCode } from '../lib/protocol/poker.mjs';
 export class TableError extends Error {
   constructor(message, status = 400, snapshot = undefined) {
@@ -278,12 +278,24 @@ export class TableService {
       })))
     };
   }
-  async snapshot(token, code) {
+  async snapshot(token, code, compact = false) {
     playerToken.parse(token);
     roomCode.parse(code);
     const room = await this.storage.get(`room:${code}`);
     requireState(room, 'Table not found. Check your code.', 404);
-    return view(room, token, Date.now(), true);
+    return view(compact ? compactRoomHistory(room) : room, token, Date.now(), true);
+  }
+  async tableHands(token, code, before) {
+    playerToken.parse(token);
+    roomCode.parse(code);
+    const room = await this.storage.get(`room:${code}`);
+    requireState(room, 'Table not found. Check your code.', 404);
+    const history = room.history || [];
+    const available = before == null ? history : history.filter(hand => hand.number < before);
+    const page = available.slice(0, 20);
+    // Apply the same player aliases and history-safety rules as the legacy view.
+    const {history: hands} = view({...room, history: page}, token, Date.now(), true);
+    return {hands, nextBefore: available.length > page.length ? page.at(-1)?.number ?? null : null};
   }
   async execute(token, raw, now = Date.now()) {
     playerToken.parse(token);

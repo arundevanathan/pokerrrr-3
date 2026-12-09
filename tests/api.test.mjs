@@ -158,9 +158,9 @@ export async function runApiSuite(base, restart, environment = 'staging') {
   }));
   room = await api(host, null, code);
   const peers = [];
-  async function peer(token) {
+  async function peer(token, compact = false) {
     const messages = [];
-    const socket = new WebSocket(new URL('/api/poker/socket', base).href.replace('http:', 'ws:'), {
+    const socket = new WebSocket(new URL(compact ? '/api/poker/socket?view=compact' : '/api/poker/socket', base).href.replace('http:', 'ws:'), {
       handshakeTimeout: 10_000,
       headers: {
         Cookie: cookies.get(token),
@@ -424,6 +424,28 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     }
     assert.equal(games.size, 3);
     assert.equal(room.history.length, 7);
+    const readCompact = await request(new URL(`/api/poker?code=${code}`, base), {
+      headers: {Cookie: cookies.get(observer), 'X-Poker-View':'compact'}
+    });
+    assert.equal(readCompact.status, 200);
+    const small = await readCompact.json();
+    assert.equal(small.historyCount, 7);
+    assert.deepEqual(small.history.map(h => h.number), room.history.slice(0,2).map(h => h.number));
+    assert.ok(!('deck' in small) && !('handAudit' in small));
+    const slimPeer = await peer(observer, true);
+    const slimPush = slimPeer.messages.find(m => m.type === 'state').room;
+    assert.equal(slimPush.historyCount, 7);
+    assert.equal(slimPush.history.length, 2);
+    slimPeer.socket.close();
+    const oldPage = await request(new URL(`/api/table-hands?code=${code}&before=${small.history.at(-1).number}`, base), {
+      headers: {Cookie: cookies.get(observer)}
+    });
+    assert.equal(oldPage.status, 200);
+    const older = await oldPage.json();
+    assert.deepEqual(older.hands.map(h => h.number), room.history.slice(2).map(h => h.number));
+    assert.equal(older.nextBefore, null);
+    assert.ok(older.hands.every(h => !('audit' in h) && !('deck' in h)));
+    console.log('Verified compact live HTTP/socket history, compatibility, and on-demand older hands.');
     // No incoming requests or socket pings: the alarm alone must finish a turn.
     await sleep(Math.max(0, room.payoutFinishedAt - Date.now() + 50));
     room = await api(host, commandEnvelope({

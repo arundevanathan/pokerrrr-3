@@ -1,7 +1,7 @@
 'use client';
 import { createPortal } from 'react-dom';
 import { Card, sortedHoleCards } from './game-cards';
-import { HandHistoryList } from './hand-history-list';
+import { LiveHandHistory } from './live-hand-history';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Smartphone, Download, History, Layers3, MoreHorizontal, Plus, X, Volume2, VolumeX, Pause, Play, CheckCircle2, Rabbit } from 'lucide-react';
@@ -1302,7 +1302,7 @@ export default function Home() {
 
         {panel === 'history' && <>
           <h2>Hand History</h2>
-          <HandHistoryList hands={room.history} />
+          <LiveHandHistory key={room.code} code={room.code} recent={room.history} historyCount={room.historyCount} />
         </>}
 
       </section>

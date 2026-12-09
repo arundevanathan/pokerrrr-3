@@ -9,12 +9,13 @@ import { PROTOCOL_VERSION } from '../lib/protocol/poker.mjs';
 import { SocialService } from './social-service.mjs';
 import { presenceView } from '../lib/presence.mjs';
 import { reactionsEnabled, RIVER_KING_SPLASH_DELAY_MS } from '../lib/reactions.mjs';
-import { view } from '../lib/poker.mjs';
+import { compactRoomHistory, view } from '../lib/poker.mjs';
 import { handDataCsv } from '../lib/hand-history-export.mjs';
 import { pokerStarsExport } from '../lib/pokerstars-export.mjs';
 type Peer = {
   playerId: string;
   cookie: string;
+  compact?: boolean;
   lastSeenAt?: number;
 };
 const json = (data: unknown, status = 200, headers = {}) => Response.json(data, {
@@ -104,12 +105,14 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
   }
   fetch(request: Request) {
     const url = new URL(request.url);
+    const compact = request.headers.get('X-Poker-View') === 'compact';
+    const shape = (snapshot: any) => compact ? compactRoomHistory(snapshot) : snapshot;
     // Only emit coarse, fixed categories; never include codes, queries or identities.
     const category = url.pathname === '/api/poker' ? (request.method === 'POST' ? 'http_command' : 'http_snapshot')
       : url.pathname === '/api/poker/socket' ? 'socket_open'
       : url.pathname === '/api/lobby' ? 'lobby'
       : url.pathname === '/api/chat' ? 'chat'
-      : url.pathname === '/api/history' || url.pathname === '/api/hand-history' ||
+      : url.pathname === '/api/history' || url.pathname === '/api/hand-history' || url.pathname === '/api/table-hands' ||
         url.pathname === '/api/settlement' || url.pathname === '/api/club-accounting' ? 'history_accounting' : 'other_http';
     return this.serial(async () => {
       let advanced: string | null = null;
@@ -153,6 +156,17 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           const action = await this.body(request);
           if (!['preview', 'confirm', 'undo'].includes(action?.type)) throw new TableError('Invalid settlement action');
           return json(await clubAccounting(this.ctx.storage, this.auth.players(), player, action));
+        }
+        if (url.pathname === '/api/table-hands') {
+          if (request.method !== 'GET') return json({error:'Method not allowed'}, 405);
+          this.limit(`table-hands:${token}`, 40);
+          const code = url.searchParams.get('code') || '';
+          const rawBefore = url.searchParams.get('before');
+          const before = rawBefore == null ? null : Number(rawBefore);
+          if (!/^[A-Z2-9]{6}$/.test(code) || before != null && (!Number.isSafeInteger(before) || before < 1)) {
+            return json({error:'Invalid table history request'}, 400);
+          }
+          return json(await this.service.tableHands(token, code, before));
         }
         if (url.pathname === '/api/past-game-hands') {
           if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
@@ -309,6 +323,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           pair[1].serializeAttachment({
             playerId: token,
             lastSeenAt: Date.now(),
+            compact: url.searchParams.get('view') === 'compact',
             cookie: sessionCookie(this.auth.token(request), false).split(';')[0]
           });
           advanced = await this.advanceTable();
@@ -324,20 +339,20 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         }, 405);
         // Catch overdue work before accepting any new player action.
         advanced = await this.advanceTable();
-        if (request.method === 'GET') return json(await this.snapshot(token, url.searchParams.get('code') || ''));
+        if (request.method === 'GET') return json(await this.snapshot(token, url.searchParams.get('code') || '', compact));
         const input = await this.body(request);
         if (['stand_up', 'cancel_stand_up', 'set_away'].includes(input.type) && !reactionsEnabled(this.env.APP_ENV)) throw new TableError('This control is not enabled', 403);
         if (['create', 'join'].includes(input.type)) input.name = player.name;
         const result = await this.service.execute(token, input);
         if (!result.replayed && advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
         return json({
-          ...await this.withPresence(result.snapshot),
+          ...await this.withPresence(shape(result.snapshot)),
           ack: result.ack
         });
       } catch (error) {
         if (error instanceof TableError) return json({
           error: error.message,
-          snapshot: error.snapshot
+          snapshot: shape(error.snapshot)
         }, error.status);
         // Engine validation messages are safe; parser/storage details are not.
         if (error instanceof SyntaxError || (error as Error)?.name === 'ZodError') return json({
@@ -362,6 +377,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     return this.serial(async () => {
       let commandId: string | undefined;
+      let peerCompact = false;
       let advanced: string | null = null;
       try {
         if (typeof message !== 'string' || message.length > 4096) throw new TableError('Invalid message', 400);
@@ -369,6 +385,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         if (input.protocol !== PROTOCOL_VERSION) throw new TableError('Unsupported protocol', 400);
         const peer = socket.deserializeAttachment() as Peer | null;
         if (!peer || !(await this.authorized(peer))) { socket.close(1008, 'Access expired'); return; }
+        peerCompact = Boolean(peer.compact);
         const wasConnected = (await this.presence()).connected.has(peer.playerId);
         socket.serializeAttachment({ ...peer, lastSeenAt: Date.now() });
         this.limit(`message:${peer.playerId}`, 180);
@@ -381,7 +398,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           if (['create', 'join'].includes(input.input?.type)) input.input.name = player.name;
           const result = await this.service.execute(peer.playerId, input.input);
           socket.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'command_result', commandId,
-            snapshot: { ...await this.withPresence(result.snapshot), ack: result.ack } }));
+            snapshot: { ...await this.withPresence(peer.compact ? compactRoomHistory(result.snapshot) : result.snapshot), ack: result.ack } }));
           if (!result.replayed && advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
         } else if (input.type === 'ping') {
           socket.send(JSON.stringify({ type: 'pong', protocol: PROTOCOL_VERSION }));
@@ -395,7 +412,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         if (commandId) {
           const status = error instanceof TableError ? error.status : error instanceof SyntaxError || (error as Error)?.name === 'ZodError' || error instanceof Error && !/SQL|storage|internal/i.test(error.message) ? 400 : 503;
           socket.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'command_result', commandId, status,
-            snapshot: error instanceof TableError ? error.snapshot : undefined,
+            snapshot: error instanceof TableError ? (peerCompact ? compactRoomHistory(error.snapshot) : error.snapshot) : undefined,
             error: status < 500 ? (error as Error).message : 'Table unavailable. Reconnecting…' }));
         } else socket.close(1008, 'Please reconnect');
       } finally {
@@ -420,8 +437,8 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
       ? [player.id === room.me ? player.id : `seat-${player.seat}-${index}`] : []) || []);
     return { ...room, players: room.players.map((player: any) => ({ ...player, disconnected: !aliases.has(player.id) })) };
   }
-  private async snapshot(playerId: string, code: string) {
-    return this.withPresence(await this.service.snapshot(playerId, code));
+  private async snapshot(playerId: string, code: string, compact = false) {
+    return this.withPresence(await this.service.snapshot(playerId, code, compact));
   }
   private async lobby(playerId: string) {
     const code = await this.ctx.storage.get<string>('active');
@@ -464,7 +481,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
       players: activeRoom.players.filter((p: any) => !p.left).map((p: any) => ({ name: p.name })),
       joined: activeRoom.players.some((p: any) => p.id === player.id && !p.left)
     } : null };
-    let room = raw ? view(raw, player.id, Date.now(), true) : null;
+    let room = raw ? view(peer.compact ? compactRoomHistory(raw) : raw, player.id, Date.now(), true) : null;
     if (room) {
       const aliases = new Set(raw.players.flatMap((p: any, index: number) => connected.has(p.id)
         ? [p.id === room.me ? p.id : `seat-${p.seat}-${index}`] : []));

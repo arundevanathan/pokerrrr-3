@@ -646,3 +646,22 @@ test('only game-changing advances request a state broadcast', async () => {
   assert.equal(await service.advance(before.deadline), code);
   assert.ok((await storage.get(`room:${code}`)).version > before.version);
 });
+
+test('compact snapshots carry two hands; history is authorized and cursor-paged', async () => {
+  const {storage, service, players, code} = await fixture();
+  const raw = await storage.get(`room:${code}`);
+  raw.history = Array.from({length:30}, (_, index) => ({number:30-index, board:[], result:[], showdown:[]}));
+  await storage.put(`room:${code}`, raw);
+  const ordinary = await service.snapshot(players[0], code);
+  const compact = await service.snapshot(players[0], code, true);
+  assert.equal(ordinary.history.length, 30);
+  assert.equal(compact.historyCount, 30);
+  assert.deepEqual(compact.history.map(h => h.number), [30,29]);
+  const earlier = await service.tableHands(players[0], code, 29);
+  assert.equal(earlier.hands.length, 20);
+  assert.equal(earlier.nextBefore, 9);
+  const last = await service.tableHands(players[0], code, earlier.nextBefore);
+  assert.equal(last.hands.length, 8);
+  assert.equal(last.nextBefore, null);
+  assert.deepEqual([...compact.history, ...earlier.hands, ...last.hands].map(h=>h.number), ordinary.history.map(h=>h.number));
+});
