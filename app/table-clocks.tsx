@@ -4,6 +4,7 @@ import { useLayoutEffect, useState } from 'react';
 import { Rabbit } from 'lucide-react';
 import { Card } from './game-cards';
 import { RunoutVote } from './runout-vote';
+import { AUTO_DEAL_MS } from '../lib/table-presentation.mjs';
 
 type ClockProps = { deadline: number; offset: number };
 
@@ -70,7 +71,7 @@ export function MyTurnClock({ status, disabled, extraTime, onExtend, ...props }:
 
 export function NextHandClock(props: ClockProps) {
   const left = useRemaining(props, 500);
-  return <div className="next-hand-timer" role="timer" aria-label="Next hand countdown"><i style={{ transform: `scaleX(${fraction(left, 3000)})` }} /></div>;
+  return <div className="next-hand-timer" role="timer" aria-label="Next hand countdown"><i style={{ transform: `scaleX(${fraction(left, AUTO_DEAL_MS)})` }} /></div>;
 }
 
 export function RabbitHuntClock({ disabled, onReveal, ...props }: ClockProps & { disabled: boolean; onReveal: () => void }) {

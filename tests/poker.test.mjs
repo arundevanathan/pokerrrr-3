@@ -301,7 +301,9 @@ test('uncalled chips return before awards; side pot winners contain only winning
   assert.deepEqual(payments.map(p => p.label), ['Side pot 1', 'Main pot']);
   assert.equal(payments.reduce((sum, p) => sum + p.amount, 0), r.lastPot);
   assert.ok(payments.every(p => p.at + p.duration <= r.payoutFinishedAt));
-  assert.equal(r.nextDealAt, r.payoutFinishedAt + 3000);
+  assert.equal(r.nextDealAt, r.payoutFinishedAt + 1500);
+  tick(r, r.nextDealAt - 1);
+  assert.equal(r.phase, 'showdown');
 });
 test('fold win does not expose the winner’s private cards or invent a five-card hand', () => {
   const r = room(2);
@@ -339,16 +341,15 @@ test('deal animation goes clockwise card by card, including all forty PLO5 cards
   assert.deepEqual(boardPlan(0, 5).map(e => e.index), [0, 1, 2, 3, 4]);
   assert.deepEqual(boardPlan(3, 5).map(e => e.index), [3, 4]);
 });
-test('automatic next deal waits for payout animation plus exactly three seconds', () => {
+test('a shorter automatic deal delay does not cut off Rabbit Hunt', () => {
   const r = room(2);
   startHand(r, 10000);
   act(r, r.turn, 'fold', 0, 20000);
-  assert.equal(r.nextDealAt - r.payoutFinishedAt, 3000);
   assert.equal(r.showdownAt, 20000);
-  // An uncontested preflop hand offers Rabbit Hunt first; its expiry is a
-  // persisted transition even though the next deal still waits as scheduled.
-  assert.equal(tick(r, r.nextDealAt - 1), true);
-  assert.ok(r.rabbitHunt.expiredAt);
+  assert.equal(r.rabbitHunt.deadline, 25000);
+  assert.equal(r.nextDealAt, Math.max(r.payoutFinishedAt + 1500, r.rabbitHunt.deadline));
+  tick(r, r.rabbitHunt.deadline - 1);
+  assert.equal(r.rabbitHunt.expiredAt ?? null, null);
   assert.equal(r.phase, 'showdown');
   const deadline = r.nextDealAt;
   assert.equal(tick(r, deadline), true);
@@ -745,7 +746,7 @@ test('reload queued during a runout vote cannot change the all-in or side-pot el
   assert.deepEqual(r.players.map(p => p.buyins), [1250, 1250]);
   assert.ok(r.players.every(p => p.stack >= 250));
   conservation(r);
-  assert.equal(r.nextDealAt - r.payoutFinishedAt, 3000);
+  assert.equal(r.nextDealAt - r.payoutFinishedAt, 1500);
 });
 test('a new player joining mid-hand gets their chosen stack without entering the current hand', () => {
   const r = room(3);
