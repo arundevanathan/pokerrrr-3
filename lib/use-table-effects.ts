@@ -121,13 +121,23 @@ export function useTableEffects(room: any, audio: PokerAudio | null, hasAutomati
   }, [room?.code, handKey, room?.board.length, room?.runCount, room?.phase, audio]);
   useEffect(() => {
     const end = Math.max(flow.deal ? flow.deal.startedAt + flow.deal.duration : 0, flow.board ? flow.board.startedAt + (flow.board.events.at(-1)?.at || 0) + 450 : 0, flow.showdown ? flow.showdown.startedAt + flow.showdown.plan.payoutDuration + 100 : 0);
-    if (end <= Date.now()) return;
-    const id = setInterval(() => {
+    if (!end) return;
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const sample = () => {
+      clearTimeout(id);
+      if (document.hidden) return;
       const timestamp = Date.now();
       setNow(timestamp);
-      if (timestamp >= end) clearInterval(id);
-    }, 70);
-    return () => clearInterval(id);
+      if (timestamp < end) id = setTimeout(sample, Math.min(70, end - timestamp));
+    };
+    sample();
+    document.addEventListener('visibilitychange', sample);
+    window.addEventListener('pageshow', sample);
+    return () => {
+      clearTimeout(id);
+      document.removeEventListener('visibilitychange', sample);
+      window.removeEventListener('pageshow', sample);
+    };
   }, [flow]);
   const turnOpportunity = bettingOpportunity(room);
   useLayoutEffect(() => {

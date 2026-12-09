@@ -28,13 +28,21 @@ export class SocialService {
     await tx.put(`${itemPrefix(code)}${String(entry.sequence).padStart(12, '0')}`, entry);
     return entry;
   }
-  async history(code, before) {
+  async history(code, before, after) {
     roomCode.parse(code);
+    fail(before == null || after == null, 'Choose one chat cursor', 400);
     if (before != null) fail(/^\d{1,12}$/.test(String(before)) && Number(before) > 0, 'Invalid chat cursor', 400);
+    if (after != null) fail(/^\d{1,12}$/.test(String(after)), 'Invalid chat cursor', 400);
     await this.room(this.storage, code);
     const prefix = itemPrefix(code);
+    if (after != null) {
+      // Range from the last received item, not from the newest full page.
+      const rows = await this.storage.list({ prefix, startAfter: prefix + String(after).padStart(12, '0'), limit: 51 });
+      const entries = [...rows.values()].slice(0, 50);
+      return { entries, nextCursor: null, nextAfter: rows.size > 50 ? String(entries.at(-1).sequence) : null };
+    }
     const rows = await this.storage.list({ prefix, reverse: true, limit: 51,
-      ...(before != null && { end: `${prefix}${String(before).padStart(12, '0')}` }) });
+      ...(before != null && { end: prefix + String(before).padStart(12, '0') }) });
     const page = [...rows.values()].slice(0, 50);
     return { entries: page.reverse(), nextCursor: rows.size > 50 ? String(page[0].sequence) : null };
   }

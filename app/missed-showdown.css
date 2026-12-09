@@ -1,0 +1,40 @@
+.rotation-bar:has(.previous-showdown) { position: relative; }
+.rotation-bar > .previous-showdown {
+  position: static;
+  flex: 0 0 auto;
+}
+.rotation-bar .previous-showdown-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border: 1px solid #e6c78b66;
+  border-radius: 5px;
+  color: #e6c78b;
+  background: #192820;
+  padding: 0;
+  margin: 0;
+}
+.previous-showdown-card {
+  position: absolute;
+  inset: calc(100% + 5px) 8px auto auto;
+  z-index: 65;
+  width: min(320px, calc(100vw - 36px));
+  max-height: min(44dvh, 340px);
+  overflow: auto;
+  white-space: normal;
+  padding: 10px;
+  border: 1px solid #e6c78b66;
+  border-radius: 9px;
+  background: #1b2a22;
+  box-shadow: 0 8px 28px #0008;
+  overscroll-behavior: contain;
+}
+.previous-showdown-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.previous-showdown-card h3 { margin: 0; font-size: 12px; }
+.previous-showdown-card .history-list { margin-top: 6px; }
+.previous-showdown-card .history-list details { margin: 0; }

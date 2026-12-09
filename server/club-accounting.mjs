@@ -1,6 +1,15 @@
-import { accountingView, OPENING_WEEK, SETTLEMENT_PREFIX } from '../lib/club-accounting.mjs';
+import { accountingView, orderAccountingGames, OPENING_WEEK, SETTLEMENT_PREFIX } from '../lib/club-accounting.mjs';
 import { TableError, TableService } from './table-service.mjs';
+import { archiveRevision, advanceArchiveRevision } from '../lib/archive-revision.mjs';
+import { readIndexed, scanPrefix } from './archive-index.mjs';
 
+
+const cachedAccountingOrder = new WeakMap();
+function accountingOrder(records) {
+  let ordered = cachedAccountingOrder.get(records);
+  if (!ordered) cachedAccountingOrder.set(records, ordered = orderAccountingGames(records));
+  return ordered;
+}
 
 async function previewId(preview) {
   // Omit live clock time. A changed week, total or instruction requires a new confirmation.
@@ -8,34 +17,56 @@ async function previewId(preview) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function settlements(storage) {
-  const records = [];
-  let startAfter;
-  for (;;) {
-    const page = await storage.list({ prefix: SETTLEMENT_PREFIX, limit: 128, ...(startAfter && { startAfter }) });
-    records.push(...page.values());
-    if (page.size < 128) return records;
-    startAfter = [...page.keys()].at(-1);
+async function activeGame(tx) {
+  const code = await tx.get('active');
+  return code ? tx.get('room:' + code) : null;
+}
+
+async function captureReadModel(storage) {
+  const indexes = async () => Promise.all([
+    readIndexed(storage, SETTLEMENT_PREFIX),
+    readIndexed(storage, 'session:')
+  ]);
+  const authoritative = async tx => ({
+    history: await scanPrefix(tx, SETTLEMENT_PREFIX),
+    records: await new TableService(tx).completedGames({ fresh: true }),
+    active: await activeGame(tx)
+  });
+  if (typeof storage.transaction !== 'function') return authoritative(storage);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const [settled, closed] = await indexes();
+    if (!settled || !closed) break;
+    if (settled.revision !== closed.revision) continue;
+    // Only the generation and live snapshot are read under this lock. Using
+    // warm closed rows without this fence can count a closing game twice.
+    const captured = await storage.transaction(async tx => {
+      if (await archiveRevision(tx) !== closed.revision) return null;
+      return { history: settled.records, records: closed.records, active: await activeGame(tx) };
+    });
+    if (captured) return captured;
   }
+  // A close or undo raced both attempts. Prefer correct totals to a stale cache.
+  return storage.transaction(authoritative);
 }
 
 export async function clubAccounting(storage, roster, player, action = { type: 'read' }, now = Date.now()) {
   const canUndo = ['Dunzo', 'Arun'].includes(player.name);
-  async function run(tx) {
-    const history = await settlements(tx);
+  async function run(tx, captured) {
+    const history = captured?.history ?? await scanPrefix(tx, SETTLEMENT_PREFIX);
     if (action.type === 'undo') {
       if (!canUndo) throw new TableError('Only the club administrator can undo a settlement', 403);
       const latest = history.filter(s => !s.reversedAt).sort((a, b) => b.end - a.end)[0];
       if (!latest || latest.id !== action.id) throw new TableError('Only the latest paid settlement can be undone', 409);
       await tx.put(SETTLEMENT_PREFIX + latest.id, { ...latest, reversedAt: now, reversedBy: player.name, reversedById: player.id });
+      await advanceArchiveRevision(tx);
       return { ok: true };
     }
-    const activeCode = await tx.get('active');
-    const active = activeCode ? await tx.get('room:' + activeCode) : null;
+    const active = captured ? captured.active : await activeGame(tx);
     const view = accountingView({
       now: Math.max(now, ...history.filter(s => s.early).map(s => s.end)),
       settlements: history,
-      records: await new TableService(tx).completedGames(),
+      records: captured?.records ?? await new TableService(tx).completedGames({ fresh: true }),
+      ordered: captured ? accountingOrder(captured.records) : undefined,
       active: active?.phase !== 'closed' ? active : null,
       roster
     });
@@ -70,9 +101,11 @@ export async function clubAccounting(storage, roster, player, action = { type: '
       paidById: player.id
     };
     await tx.put(SETTLEMENT_PREFIX + id, settlement);
+    await advanceArchiveRevision(tx);
     return { settlement };
   }
-  // ClubTable serializes requests and game alarms. The transaction makes the
-  // receipt and its accounting boundary durable together.
-  return ['confirm', 'undo'].includes(action.type) ? storage.transaction(run) : run(storage);
+  // Confirm and undo still revalidate using authoritative inputs and update the
+  // receipt and projection generation in the same transaction.
+  if (['confirm', 'undo'].includes(action.type)) return storage.transaction(run);
+  return run(storage, await captureReadModel(storage));
 }

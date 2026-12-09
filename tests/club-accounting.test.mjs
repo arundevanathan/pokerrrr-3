@@ -157,3 +157,70 @@ test('sample leaderboard is staging-only, covers four weeks and reconciles separ
     }
   }
 });
+
+test('versioned archives coalesce scans and preserve order across rollback and replacement', async () => {
+  const { MemoryStorage } = await import('./memory-storage.mjs');
+  const { TableService } = await import('../server/table-service.mjs');
+  const { advanceArchiveRevision } = await import('../lib/archive-revision.mjs');
+  const store = new MemoryStorage();
+  let lists = 0;
+  const list = store.list.bind(store);
+  store.list = options => {
+    if (options.prefix === 'session:') lists++;
+    return list(options);
+  };
+  for (let i = 0; i < 257; i++) {
+    const code = 'ARCH' + String(i).padStart(3, '0');
+    await store.put('session:' + code, game(code, OPENING_WEEK + i));
+  }
+  await store.transaction(advanceArchiveRevision);
+  const svc = new TableService(store);
+  const [first, same] = await Promise.all([svc.history(), new TableService(store).history()]);
+  assert.deepEqual(first, same);
+  assert.equal(first.games[0].code, 'ARCH256');
+  assert.equal(lists, 3, 'Concurrent cold reads share one paginated scan');
+  const second = await svc.history({ cursor: first.nextCursor });
+  assert.equal(second.games[0].code, 'ARCH236');
+  assert.equal(lists, 3, 'Warm page navigation does not list storage again');
+  await assert.rejects(store.transaction(async tx => {
+    await tx.put('session:NEW', game('NEW', OPENING_WEEK + 90000));
+    await advanceArchiveRevision(tx);
+    throw new Error('rolled back');
+  }), /rolled back/);
+  assert.equal((await svc.history()).games[0].code, 'ARCH256');
+  assert.equal(lists, 3);
+  await store.transaction(async tx => {
+    await tx.put('session:NEW', game('NEW', OPENING_WEEK + 90000));
+    await advanceArchiveRevision(tx);
+  });
+  assert.equal((await svc.history()).games[0].code, 'NEW');
+  assert.equal(lists, 6, 'A committed revision forces exactly one fresh scan');
+});
+
+test('accounting retries a warm archive if a table closes before the active-state capture', async () => {
+  const { MemoryStorage } = await import('./memory-storage.mjs');
+  const { advanceArchiveRevision } = await import('../lib/archive-revision.mjs');
+  const store = new MemoryStorage(), now = next + 2000;
+  await store.put('active', 'SIDE');
+  await store.put('room:SIDE', {phase: 'flop', createdAt: next - 1000});
+  await store.transaction(advanceArchiveRevision);
+  const before = await clubAccounting(store, roster, member, {type:'read'}, now);
+  assert.equal(before.weekly[1].pending, true);
+  const transact = store.transaction.bind(store);
+  let race = true;
+  store.transaction = async work => {
+    if (race) {
+      race = false;
+      await transact(async tx => {
+        await tx.delete('active');
+        await tx.put('session:SIDE', game('SIDE', next - 1000, undefined, next + 1000));
+        await advanceArchiveRevision(tx);
+      });
+    }
+    return transact(work);
+  };
+  const after = await clubAccounting(store, roster, member, {type:'read'}, now);
+  assert.equal(after.weekly[1].pending, false);
+  assert.equal(after.weekly[1].gameCount, 1);
+  assert.equal(after.monthly.totals.find(row => row.id === 'v').net, -5000);
+});
