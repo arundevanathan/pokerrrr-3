@@ -28,7 +28,7 @@ export class PokerClient {
   private async request(input?: Record<string, any>, code?: string, presence = false) {
     const response = await fetch(input ? '/api/poker' : `/api/poker?code=${encodeURIComponent(code || '')}`, {
       method: input ? 'POST' : 'GET',
-      headers: { ...(input && { 'Content-Type': 'application/json' }), ...(presence && { 'X-Poker-Presence': 'poll' }) },
+      headers: { 'X-Poker-View': 'compact', ...(input && { 'Content-Type': 'application/json' }), ...(presence && { 'X-Poker-Presence': 'poll' }) },
       ...(input && { body: JSON.stringify(input) }), signal: AbortSignal.timeout(4000)
     });
     const data = await response.json() as Snapshot & { error?: string; snapshot?: Snapshot };
@@ -245,6 +245,7 @@ export class PokerClient {
       unavailable();
       const url = new URL('/api/poker/socket', location.href);
       url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      url.searchParams.set('view', 'compact');
       // The socket authenticates its own cookie; an HTTP outage must not gate it.
       const socket = new WebSocket(url);
       this.socket = socket;
