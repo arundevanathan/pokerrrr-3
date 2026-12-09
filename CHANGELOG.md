@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.1.21 — 6 December 2026
+
+- Prevent the queued reload notice from covering the table toolbar.
+
+[Release notes](docs/releases/v2.1.21.md)
+
+## v2.1.20 — 6 December 2026
+
+- Give Egg Splat a quicker hit and a wet, dripping finish.
+- Slow the Bluffer charge and make the drop come from the bull.
+
+[Release notes](docs/releases/v2.1.20.md)
+
+## v2.1.19 — 6 December 2026
+
+- Add automatic and player-initiated sit-outs with explicit resume.
+- Add Bluffer and Egg Splat, and extend River King with a trident and Bad Beat.
+- Polish confirmation controls and keep existing table data intact.
+
+[Release notes](docs/releases/v2.1.19.md)
+
 ## v2.1.18 — 29 November 2026
 
 - Add Lucky Bastard and Bad Beat to the six-reaction menu; retire Punch.

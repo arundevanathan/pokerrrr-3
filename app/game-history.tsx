@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { reactionsEnabled } from '../lib/reactions.mjs';
 import { useSocial } from '../lib/client/use-social';
 import { ChatDrawer } from './table-chat';
+import { HandHistoryList } from './hand-history-list';
 import { showTestTools } from '../lib/client/environment';
 import { currentSettlementWeek } from '../lib/game-history.mjs';
 const fmt = (n: number) => new Intl.NumberFormat('en-IN', {
@@ -36,8 +37,10 @@ export function GameHistory({
     [demoAvailable, setDemoAvailable] = useState(false);
   const [viewerKey, setViewerKey] = useState<string | null>(null),
     [selected, setSelected] = useState<any>(null),
+    [handsOpen, setHandsOpen] = useState(false),
     [exportOpen, setExportOpen] = useState(false),
     [exportMode, setExportMode] = useState<'games' | 'dates'>('games'),
+    [exportFormat, setExportFormat] = useState<'csv' | 'pokerstars'>('csv'),
     [exportGames, setExportGames] = useState<string[]>([]),
     [exportFrom, setExportFrom] = useState(() => currentSettlementWeek().from),
     [exportTo, setExportTo] = useState(() => currentSettlementWeek().to),
@@ -77,12 +80,18 @@ export function GameHistory({
     setExportGames([]);
     setGames([]);
     setSelected(null);
+    setHandsOpen(false);
     setCursor(null);
     void load();
     return () => {
       historyRequest.current?.abort();
     };
   }, [demo, refreshKey]);
+  function closeResults() {
+    archiveSocial.closeHistory();
+    setHandsOpen(false);
+    setSelected(null);
+  }
   async function exportHands(event: React.FormEvent) {
     event.preventDefault();
     setExportError('');
@@ -92,14 +101,16 @@ export function GameHistory({
       const response = await fetch('/api/hand-history', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(selection),
+        body: JSON.stringify({ ...selection, format: exportFormat }),
         cache: 'no-store'
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error || 'Could not export hand data');
       }
-      download(new File([await response.blob()], 'dunzo-club-hand-data.csv', { type: 'text/csv' }));
+      download(new File([await response.blob()], `dunzo-club-hand-data.${exportFormat === 'csv' ? 'csv' : 'txt'}`, { type: exportFormat === 'csv' ? 'text/csv' : 'text/plain' }));
+      const omitted = Number(response.headers.get('X-Hands-Omitted') || 0);
+      if (omitted > 0) setExportError(`${omitted} ${omitted === 1 ? 'hand was' : 'hands were'} omitted because you were not dealt in.`);
     } catch (error: any) {
       setExportError(error.message || 'Could not export hand data');
     } finally {
@@ -124,6 +135,12 @@ export function GameHistory({
         <button className="modal-close icon-button" aria-label="Close export" disabled={exporting} onClick={() => setExportOpen(false)}>×</button>
         <h2 id="export-heading">Export Data</h2>
         <form onSubmit={exportHands}>
+          <fieldset className="hand-export-options" disabled={exporting}>
+            <legend>Download format</legend>
+            <label><input type="radio" name="export-format" checked={exportFormat === 'csv'} onChange={() => setExportFormat('csv')} /> Excel CSV</label>
+            <label><input type="radio" name="export-format" checked={exportFormat === 'pokerstars'} onChange={() => setExportFormat('pokerstars')} /> PokerStars-style text</label>
+          </fieldset>
+          {exportFormat === 'pokerstars' && <p className="settlement-note">Text conversion is experimental. Some hands cannot yet be converted; use CSV for a complete export. Omaha import support varies by solver.</p>}
           <fieldset className="hand-export-options" disabled={exporting}>
             <legend>Choose how to select games</legend>
             <label><input type="radio" name="export-mode" checked={exportMode === 'games'} onChange={() => setExportMode('games')} /> Select games</label>
@@ -153,7 +170,7 @@ export function GameHistory({
           <p className="settlement-note">Includes all selected games. Your own hole cards appear only in hands you played; other cards appear only if publicly shown at showdown or voluntarily revealed.</p>
           {exportError && <p className="error" role="alert">{exportError}</p>}
           <button className="primary full" disabled={exporting || (exportMode === 'games' ? !exportGames.length : !exportFrom || !exportTo)}>
-            {exporting ? 'Preparing export…' : 'Download CSV'}
+            {exporting ? 'Preparing export…' : `Download ${exportFormat === 'csv' ? 'CSV' : 'text'}`}
           </button>
         </form>
       </section>
@@ -201,37 +218,67 @@ export function GameHistory({
       </button>}
     </>}
 
-    {selected && <div className="modal-backdrop" onClick={() => setSelected(null)}>
+    {selected && <div className="modal-backdrop" onClick={closeResults}>
       <section className="modal" role="dialog" aria-modal="true" aria-labelledby="game-results-heading" onClick={e => e.stopPropagation()}>
-        <button className="modal-close icon-button" aria-label="Close game results" onClick={() => setSelected(null)}>×</button>
-        {reactionsEnabled(process.env.NEXT_PUBLIC_APP_ENV) && !demo && <button className="secondary" onClick={() => archiveSocial.openHistory()}>View Game Chat</button>}
-        <h2 id="game-results-heading">Game Results{demo ? ' · Simulated' : ''}</h2>
-        <p>
-          {date(selected.closedAt)}
-        </p>
-        <table>
-          <thead>
-            <tr>
-              <th>Player</th>
-              <th>Win / Loss · chips</th>
-            </tr>
-          </thead>
-          <tbody>
-            {selected.players.map((p: any) => <tr key={p.key}>
-              <td>
-                {p.name}
-              </td>
-              <td className={p.net > 0 ? 'positive' : p.net < 0 ? 'negative' : ''}>
-                {fmt(p.net)}
-              </td>
-            </tr>)}
-          </tbody>
-        </table>
+        <button className="modal-close icon-button" aria-label={handsOpen ? "Close hand history" : "Close game results"} onClick={closeResults}>×</button>
+        <h2 id="game-results-heading">{handsOpen ? 'Hand History' : 'Game Results'}{demo ? ' · Simulated' : ''}</h2>
+        <p>{date(selected.closedAt)}</p>
+        {handsOpen ? <>
+          <button className="secondary" onClick={() => setHandsOpen(false)}>Back to Game Results</button>
+          <PastGameHands key={selected.code} code={selected.code} />
+        </> : <>
+          {!demo && <div className="past-game-history-actions">
+            {reactionsEnabled(process.env.NEXT_PUBLIC_APP_ENV) && <button className="secondary" onClick={() => archiveSocial.openHistory()}>View Game Chat</button>}
+            <button className="secondary" onClick={() => setHandsOpen(true)}>Show Hand History</button>
+          </div>}
+          <table>
+            <thead>
+              <tr>
+                <th>Player</th>
+                <th>Win / Loss · chips</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selected.players.map((p: any) => <tr key={p.key}>
+                <td>
+                  {p.name}
+                </td>
+                <td className={p.net > 0 ? 'positive' : p.net < 0 ? 'negative' : ''}>
+                  {fmt(p.net)}
+                </td>
+              </tr>)}
+            </tbody>
+          </table>
+        </>}
       </section>
     </div>}
 
     {selected && archiveSocial.historyOpen && <ChatDrawer key={selected.code} room={{ ...selected, phase: 'closed' }} social={archiveSocial} myTurn={false} />}
   </section>;
+}
+function PastGameHands({ code }: { code: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [archive, setArchive] = useState<{ hands: any[]; expectedHands?: number } | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    read(`/api/past-game-hands?${new URLSearchParams({ code })}`, controller.signal)
+      .then(body => { if (!controller.signal.aborted) setArchive(body); })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    return () => controller.abort();
+  }, [code, attempt]);
+
+  if (error) return <div className="error" role="alert">{error} <button className="text-button" onClick={() => {
+    setError('');
+    setAttempt(old => old + 1);
+  }}>Retry</button></div>;
+  if (!archive) return <p role="status">Loading hands…</p>;
+  const incomplete = archive.expectedHands !== undefined && archive.hands.length < archive.expectedHands;
+  if (incomplete && !archive.hands.length) return <p>Hand details weren’t saved for this game.</p>;
+  return <>
+    {incomplete && <p>Showing {archive.hands.length} of {archive.expectedHands} hands. The other hand details weren’t saved.</p>}
+    <HandHistoryList hands={archive.hands} />
+  </>;
 }
 function download(file: File) {
   const url = URL.createObjectURL(file),

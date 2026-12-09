@@ -339,3 +339,32 @@ test('settlement transfers reconcile independent player balances across varied s
     }
   }
 });
+
+test('past-game hands combine durable and retained history, newest first, without exposing private cards or IDs', async () => {
+  const code = 'ABC234';
+  const hand = {
+    number: 1, game: 'NLH', board: [2, 3, 4], boards: [], runCount: 1, pot: 250,
+    actions: ['Public call action'],
+    result: [{id: 'private-id', name: 'First player', amount: 250, hand: 'One pair',
+      runHands: [{run: 1, wonAmount: 250, description: 'One pair', cards: [50, 51]}]}],
+    showdown: [{name: 'First player', cards: [0, 1], id: 'private-id'}],
+    audit: { players: [{id: 'private-id', cards: [50, 51]}] },
+    deck: [51]
+  };
+  const store = storage([]);
+  store.get = async key => store.values.get(key);
+  store.values.set(`session:${code}`, { code, completed: 3 });
+  store.values.set(`room:${code}`, { phase: 'closed', history: [ { ...hand, number: 2 }, { ...hand, pot: 50 } ] });
+  store.values.set(`hand:${code}:0000000001`, hand);
+  const service = new TableService(store);
+  const { hands, expectedHands } = await service.pastGameHands(code);
+  assert.equal(expectedHands, 3);
+  assert.deepEqual(hands.map(h => h.number), [2, 1]);
+  assert.equal(hands[1].pot, 250, 'deduplicates using the durable archive');
+  assert.deepEqual(hands[1].showdown, [{ name: 'First player', cards: [0, 1] }]);
+  assert.deepEqual(hands[1].result[0].runHands, [{ run: 1, description: 'One pair', wonAmount: 250 }]);
+  assert.equal(hands[1].audit, undefined);
+  assert.equal(hands[1].deck, undefined);
+  assert.ok(!JSON.stringify(hands).includes('private-id'));
+  await assert.rejects(service.pastGameHands('XYZ234'), { status: 404 });
+});

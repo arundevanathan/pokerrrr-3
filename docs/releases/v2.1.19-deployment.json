@@ -1,0 +1,11 @@
+{
+  "tag": "v2.1.19",
+  "commit": "c3827128cc487551e76c0a3f49dd50ab0407ca66",
+  "workerVersion": "336f7258-e493-4d2b-b2ba-3a748a574b9a",
+  "deploymentId": "fbb92daa-1c30-42cf-afe8-a779352c3c9c",
+  "rollbackVersion": "eb582244-4a08-43f8-84ec-adf2859a0e9c",
+  "verifiedAt": "2026-12-06T10:29:12Z",
+  "productionUrl": "https://dunzo-club.arun-devanathan.workers.dev/",
+  "trafficPercent": 100,
+  "validation": "194 regression tests, TypeScript, production isolation guard, production artifact and disposable multiplayer smoke passed; all three GitHub CI jobs passed. Verified 100% traffic on the exact production Worker version, the unchanged ClubTable namespace, live health commit and multiplayer readiness. The public lobby loaded without staging controls, and private lobby access required authentication. User approved production promotion."
+}

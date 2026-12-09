@@ -1,9 +1,10 @@
 'use client';
 import { createPortal } from 'react-dom';
-import { CardFace, type CardSize } from './card-face';
+import { Card, sortedHoleCards } from './game-cards';
+import { HandHistoryList } from './hand-history-list';
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Smartphone, Download, History, Layers3, MoreHorizontal, Plus, X, Volume2, VolumeX, Pause, Play, ChevronRight, CheckCircle2, Rabbit } from 'lucide-react';
+import { ArrowUpRight, Smartphone, Download, History, Layers3, MoreHorizontal, Plus, X, Volume2, VolumeX, Pause, Play, CheckCircle2, Rabbit } from 'lucide-react';
 import { useAppViewport } from '../lib/client/use-app-viewport';
 import { PokerAudio } from '../lib/poker-audio';
 import { useTableEffects } from '../lib/use-table-effects';
@@ -45,41 +46,6 @@ const gameName: Record<string, string> = {
   PLO4: '4-card Omaha',
   PLO5: '5-card Omaha'
 };
-function sortedHoleCards(cards: number[]) {
-  return [...cards].sort((a, b) => a % 13 - b % 13 || a - b);
-}
-
-function Card({
-  value,
-  small = false,
-  size = 'extra-small',
-  covered = false,
-  revealed = false,
-  community = false,
-  back = false,
-  highlight = false,
-  dim = false
-}: {
-  value?: number;
-  small?: boolean;
-  size?: CardSize;
-  covered?: boolean;
-  revealed?: boolean;
-  community?: boolean;
-  back?: boolean;
-  highlight?: boolean;
-  dim?: boolean;
-}) {
-  if (back) return <div className={`card back ${small ? 'small' : ''}`}>
-    <span>♠</span>
-  </div>;
-  if (value === undefined) return <div className="card empty" />;
-  const rank = '23456789TJQKA'[value % 13],
-    suit = ['♣', '♦', '♥', '♠'][Math.floor(value / 13)];
-  return <div className={`card face-card ${small ? 'small' : ''} ${'♦♥'.includes(suit) ? 'red' : ''} ${highlight ? 'winning-card' : ''} ${dim ? 'dimmed-card' : ''}`} aria-label={`${rank === 'T' ? '10' : rank} ${['clubs', 'diamonds', 'hearts', 'spades'][Math.floor(value / 13)]}${highlight ? ', winning card' : ''}`}>
-    <CardFace community={community} revealed={revealed} covered={covered && !highlight} size={size} rank={rank === 'T' ? '10' : rank} suit={suit} />
-  </div>;
-}
 type SliderDrag = { id: number; startY: number; y: number; fraction: number; top: number; bottom: number; left: number };
 
 function RaiseSlider({ fraction, amount, disabled, increments, onSize }: {
@@ -483,7 +449,7 @@ export default function Home() {
         });
         update(view(demo.current, token.current));
       } else {
-        const actionRoom = isBet(type) || type === 'force_sit_out' || type === 'resume_playing' ? room : current.current;
+        const actionRoom = isBet(type) || type === 'extend_turn' || type === 'force_sit_out' || type === 'resume_playing' ? room : current.current;
         const r = await api({
           type,
           code: actionRoom?.code,
@@ -768,7 +734,7 @@ export default function Home() {
   const raiseStep = Math.max(1, Number(room?.settings?.bb || 50));
   const raiseDisabled = !myTurn || controlsBusy || !l?.canRaise || !raiseValid;
   const readyPlayers = visiblePlayers.filter((p: any) => p.stack > 0 && !p.away).length;
-  const turnFraction = Math.max(0, Math.min(1, (room?.deadline - clock - offset.current) / ((room?.settings.timer || 15) * 1000)));
+  const turnFraction = Math.max(0, Math.min(1, (room?.deadline - clock - offset.current) / ((room?.settings.timer || 15) * 1000 + (room?.turnExtraMs || 0))));
   const nextHandFraction = Math.max(0, Math.min(1, (room?.nextDealAt - clock - offset.current) / 3000));
   const rabbitRemaining = Math.max(0, Math.ceil(((room?.rabbitHunt?.deadline || 0) - clock - offset.current) / 1000));
   const rabbitOpen = room?.phase === 'showdown' && room?.rabbitHunt && !room.rabbitHunt.requestedBy && !room.rabbitHunt.expiredAt && rabbitRemaining > 0;
@@ -994,6 +960,11 @@ export default function Home() {
               <span className={`turn-status ${myTurn && live ? `is-your-turn ${seconds <= 5 ? 'urgent' : ''}` : ''}`} role="status">
                 {myTurn && live ? `Your turn · ${seconds}s${bettingStatus}` : live ? `${room.players.find((p: { id: string; name: string }) => p.id === room.turn)?.name || 'Player'}’s turn` : room.game}
               </span>
+              {myTurn && live && l && room.extraTimeLeft !== undefined && <button type="button" className="turn-extension"
+                title="Add 15 seconds to this turn. Three extensions per game."
+                aria-label={`Extra time: add 15 seconds (${room.extraTimeLeft} left this game)`}
+                disabled={controlsBusy || seconds === 0 || room.extraTimeLeft === 0}
+                onClick={() => void send('extend_turn')}>+15s <span>{room.extraTimeLeft} left</span></button>}
               <div className="hand-toolbar-actions"><button className="text-button" onClick={() => setPanel('ledger')}>Rankings</button>
                 {enableReactions && <ChatButton social={social} readOnly={room.phase === 'closed'} />}
               </div>
@@ -1331,36 +1302,7 @@ export default function Home() {
 
         {panel === 'history' && <>
           <h2>Hand History</h2>
-          {room.history.length === 0 ? <p>No completed hands.</p> : <div className="history-list">
-            {room.history.map((h: any) => <details key={h.number}>
-              <summary>
-                <span>#{h.number} <b>
-                  {h.game}
-                </b></span>
-                <span>{fmt(h.pot)} pot <ChevronRight size={14} /></span>
-              </summary>
-              <div className="history-body">
-                <div className="history-run-boards">
-                  {(h.boards?.length ? h.boards : [h.board]).map((board: number[], run: number) => <div className="board-cards" key={run}>
-                    {h.runCount === 2 && <small>Run {run + 1}</small>}
-                    {board.map((c: number, i: number) => <Card community key={i} value={c} small />)}
-                  </div>)}
-                </div>
-                {h.result.map((w: any) => <p key={w.id}>{w.name} +{fmt(w.wonAmount ?? w.amount)} · {h.runCount === 2 && w.runHands?.length > 0 ? w.runHands.map((rh: any) => `Run ${rh.run}: ${rh.description} (+${fmt(rh.wonAmount)})`).join(' · ') : w.description || w.hand}{w.returnedAmount > 0 ? ` · ${fmt(w.returnedAmount)} returned` : ''}</p>)}
-                {h.showdown.map((p: any) => <div className="history-hole" key={p.name}>
-                  <span>
-                    {p.name}
-                  </span>
-                  {sortedHoleCards(p.cards).map((c: number, i: number) => <Card key={i} value={c} small />)}
-                </div>)}
-                <div className="history-actions">
-                  {h.actions.map((a: string, i: number) => <div key={i}>
-                    {a}
-                  </div>)}
-                </div>
-              </div>
-            </details>)}
-          </div>}
+          <HandHistoryList hands={room.history} />
         </>}
 
       </section>

@@ -1,7 +1,7 @@
 'use client';
 import { useLayoutEffect, useRef, useState } from 'react';
 
-// Measure the actual seat after resizing. Keep angles
+// Measure the actual seat after resizing or repositioning. Keep angles
 // unwrapped so moving across 0° never spins the beam almost a full revolution.
 export function TurnBeam({ target }: { target: string | null }) {
   const anchor = useRef<SVGSVGElement>(null);
@@ -27,6 +27,9 @@ export function TurnBeam({ target }: { target: string | null }) {
     observer.observe(stage); observer.observe(seat);
     const layout = new MutationObserver(measure);
     layout.observe(stage.closest('.app')!, { attributes: true, attributeFilter: ['class'] });
+    // A player joining or leaving can reposition the same acting seat without
+    // changing its size or the player whose turn it is.
+    layout.observe(seat.parentElement!, { attributes: true, attributeFilter: ['style'] });
     return () => { observer.disconnect(); layout.disconnect(); };
   }, [target]);
   return <svg ref={anchor} className={`turn-beam ${target ? 'is-active' : ''}`} aria-hidden="true">
