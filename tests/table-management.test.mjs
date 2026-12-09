@@ -346,7 +346,7 @@ test('legacy seat states and refreshes resolve to the correct prompt and badge',
   assert.equal(resumeMessage({...seat, disconnectedTimeouts:2}), 'You were automatically sat out due to repeated disconnection.');
   assert.equal(resumeMessage({...seat, sitOutReason:'automatic_inactivity'}), 'You were automatically sat out because you missed two consecutive turns.');
   assert.equal(resumeMessage({...seat, sitOutReason:'forced', satOutBy:{name:'Ashish'}}), 'You were made to sit out by Ashish.');
-  assert.equal(seatStatus(seat, false, true), 'SITTING OUT');
+  assert.equal(seatStatus(seat, false, true), 'Sitting out');
   assert.equal(seatStatus({disconnectedTimeouts:1}, true, true), 'Timeout 1/2');
   assert.equal(seatStatus({stack:10}, true, true), 'Joining next hand');
 });
