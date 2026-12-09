@@ -335,3 +335,39 @@ test('late older snapshots never roll the published table backwards', async t =>
   f.sockets[0].emit({...f.state, room:{...f.room, version:8}});
   assert.equal(f.updates.at(-1).room.version, 10);
 });
+
+test('wake with a fresh socket uses one resync and skips both HTTP reads',async t=>{
+  const requests=[];
+  const f=browser(t,async url=>{requests.push(url);});
+  await settle();
+  f.sockets[0].emit({...f.state,room:{...f.room,phase:'turn'}});
+  let refreshes=0;
+  const socket=f.sockets[0], original=socket.send.bind(socket);
+  socket.send=raw=>{if(JSON.parse(raw).type==='resync')refreshes++;original(raw);};
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(501);
+  await settle();
+  assert.equal(refreshes,1);
+  assert.deepEqual(requests,[]);
+});
+test('wake coalesces events, and missed socket resync uses just the known table HTTP snapshot',async t=>{
+  const requests=[];
+  const f=browser(t,async url=>{
+    requests.push(url);
+    if(url.includes('api/poker')) return {data:{...f.room,version:5,phase:'turn'}};
+  });
+  await settle();
+  let refreshes=0;
+  const socket=f.sockets[0], original=socket.send.bind(socket);
+  socket.send=raw=>{if(JSON.parse(raw).type==='resync'){refreshes++;return;}original(raw);};
+  window.dispatchEvent(new Event('online'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(499); await settle();
+  assert.deepEqual(requests,[]);
+  t.mock.timers.tick(2); await settle();
+  assert.equal(refreshes,1);
+  assert.deepEqual(requests,['/api/poker?code=ABC234']);
+  assert.equal(f.updates.at(-1).room.version,5);
+  assert.equal(f.statuses.at(-1),'connected');
+});
