@@ -135,6 +135,13 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           if (!['preview', 'confirm', 'undo'].includes(action?.type)) throw new TableError('Invalid settlement action');
           return json(await clubAccounting(this.ctx.storage, this.auth.players(), player, action));
         }
+        if (url.pathname === '/api/past-game-hands') {
+          if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
+          this.limit(`past-game-hands:${token}`, 40);
+          const code = url.searchParams.get('code') || '';
+          if (!/^[A-Z2-9]{6}$/.test(code)) throw new TableError('Choose a valid game', 400);
+          return json(await this.service.pastGameHands(code), 200, { Vary: 'Cookie, Authorization' });
+        }
         if (url.pathname === '/api/hand-history' && ['GET', 'POST'].includes(request.method)) {
           this.limit(`hand-history:${token}`, 20);
           const code = url.searchParams.get('code') || '';

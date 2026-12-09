@@ -1,4 +1,4 @@
-import { commandEnvelope, isBet, parseCommand, PROTOCOL_VERSION } from '../protocol/poker.mjs';
+import { commandEnvelope, usesBettingDecision, parseCommand, PROTOCOL_VERSION } from '../protocol/poker.mjs';
 type Snapshot = { code: string; version: number; handStartedAt?: number } & Record<string, any>;
 export type Connection = 'connecting' | 'connected' | 'reconnecting' | 'offline';
 type TableState = { lobby: any; room: Snapshot | null };
@@ -56,7 +56,7 @@ export class PokerClient {
   private clearSupersededBet(room: Snapshot | null) {
     if (!room || this.delivery) return false;
     const input = this.pendingCommand();
-    if (!input || !isBet(input.type) ||
+    if (!input || !usesBettingDecision(input.type) ||
         input.code !== room.code || !Number.isSafeInteger(input.version) || room.version <= input.version) return false;
     if (input.decision && input.handId === room.handStartedAt && input.decision === room.bettingDecision) return false;
     localStorage.removeItem(this.pendingKey);

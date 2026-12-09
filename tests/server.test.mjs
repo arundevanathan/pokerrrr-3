@@ -551,3 +551,57 @@ test('saving ordinary actions preserves active pointer without rewriting it', as
   await storage.transaction(tx => service.save(tx, previous, structuredClone(previous)));
   assert.equal(pointerWrites, 1, 'Missing pointer is restored atomically');
 });
+
+test('extra time adds 15s to the current deadline, re-arms the alarm, and is capped per player across hands', async () => {
+  const f = await fixture();
+  const now = Date.now();
+  await f.send(f.players[0], 'deal', {}, now);
+  const opening = await Promise.all(f.players.map(id => f.service.snapshot(id, f.code)));
+  const actor = opening.findIndex(room => room.legal);
+  const me = f.players[actor], other = f.players[1 - actor];
+  assert.equal(opening[actor].extraTimeLeft, 3);
+  await assert.rejects(f.send(other, 'extend_turn', {}, now + 1), /betting decision required/);
+  let current = opening[actor];
+  for (let spent = 1; spent <= 3; spent++) {
+    const input = commandEnvelope({ type: 'extend_turn', code: f.code }, current);
+    const oldDeadline = current.deadline;
+    const replies = await Promise.all([f.service.execute(me, input, now + spent), f.service.execute(me, input, now + spent)]);
+    const { snapshot } = replies.find(r => !r.replayed);
+    assert.equal(replies.filter(r => r.replayed).length, 1);
+    assert.equal(snapshot.extraTimeLeft, 3 - spent);
+    assert.equal(snapshot.deadline, oldDeadline + 15000);
+    assert.equal(snapshot.turnExtraMs, spent * 15000);
+    assert.equal(snapshot.actionSeq, current.actionSeq);
+    assert.deepEqual(snapshot.legal, current.legal);
+    assert.equal(await f.storage.getAlarm(), snapshot.deadline);
+    await assert.rejects(f.service.execute(me, { ...input, commandId: crypto.randomUUID() }, now + spent), /betting decision has changed/);
+    current = snapshot;
+  }
+  await assert.rejects(f.send(me, 'extend_turn', {}, now + 5), /used all three/);
+  const observer = await f.service.snapshot(other, f.code);
+  assert.equal(observer.extraTimeLeft, 3);
+  assert.equal(observer.deadline, current.deadline);
+  assert.equal(observer.players.some(p => Object.hasOwn(p, 'extraTimeUsed')), false);
+  await f.service.advance(opening[actor].deadline);
+  assert.equal((await f.service.snapshot(me, f.code)).turn, me);
+  await f.send(me, 'fold', {}, opening[actor].deadline + 1);
+  const finished = await f.service.snapshot(me, f.code);
+  await f.send(f.players[0], 'deal', {}, finished.payoutFinishedAt + 1);
+  const next = await new TableService(f.storage).snapshot(me, f.code);
+  assert.equal(next.extraTimeLeft, 0);
+  assert.equal(next.turnExtraMs, 0);
+  assert.equal((await f.service.snapshot(other, f.code)).extraTimeLeft, 3);
+});
+test('a late or stale time extension cannot spend a credit on a later decision', async () => {
+  const f = await fixture();
+  const now = Date.now();
+  await f.send(f.players[0], 'deal', {}, now);
+  const actor = (await f.service.snapshot(f.players[0], f.code)).legal ? f.players[0] : f.players[1];
+  const room = await f.service.snapshot(actor, f.code);
+  const late = commandEnvelope({ type: 'extend_turn', code: f.code }, room);
+  await assert.rejects(f.service.execute(actor, late, room.deadline), /betting decision has changed/);
+  assert.equal((await f.service.snapshot(actor, f.code)).extraTimeLeft, 3);
+  await f.send(actor, room.legal.call ? 'call' : 'check', {}, room.deadline - 1);
+  await assert.rejects(f.service.execute(actor, late, room.deadline + 1), /betting decision has changed/);
+  assert.equal((await f.service.snapshot(actor, f.code)).extraTimeLeft, 3);
+});

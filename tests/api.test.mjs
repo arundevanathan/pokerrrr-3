@@ -36,7 +36,7 @@ export async function runApiSuite(base, restart, environment = 'staging') {
   localTarget(base);
   const [host, friend, observer] = testPlayers.map(p => p.id),
     cookies = new Map();
-  for (const path of ['/api/club-accounting', '/api/history', '/api/hand-history?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
+  for (const path of ['/api/club-accounting', '/api/history', '/api/hand-history?code=ABC234', '/api/past-game-hands?code=ABC234', '/api/settlement?from=2026-01-01&to=2026-12-31']) {
     const deniedHistory = await request(new URL(path, base));
     assert.equal(deniedHistory.status, 401);
     await deniedHistory.arrayBuffer();
@@ -461,6 +461,20 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     })).json();
     assert.equal(participantHistory.viewerKey, await historyPlayerKey(host));
     assert.ok(participantHistory.games[0].players.some(p => p.key === participantHistory.viewerKey));
+    const visibleHands = await request(new URL(`/api/past-game-hands?code=${code}`, base), { headers });
+    assert.equal(visibleHands.status, 200);
+    assert.match(visibleHands.headers.get('Cache-Control'), /no-store/);
+    const archivedHands = await visibleHands.json();
+    assert.equal(archivedHands.expectedHands, room.completed);
+    assert.deepEqual(archivedHands.hands.map(h => h.number), room.history.map(h => h.number));
+    assert.deepEqual(archivedHands.hands.map(h => h.showdown), room.history.map(h => h.showdown));
+    for (const h of archivedHands.hands) {
+      assert.equal(h.audit, undefined);
+      assert.equal(h.deck, undefined);
+      assert.ok(h.result.every(result => !('id' in result)));
+    }
+    const invalidHandCode = await request(new URL('/api/past-game-hands?code=invalid', base), { headers });
+    assert.equal(invalidHandCode.status, 400);
     // Signed-in observers can export the whole club, with no private hero cards.
     for (const selection of [{ codes: [code] }, { from: indiaDate(room.closedAt), to: indiaDate(room.closedAt) }]) {
       const exported = await request(new URL('/api/hand-history', base), {

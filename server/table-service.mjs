@@ -182,6 +182,10 @@ export class TableService {
     };
   }
   async handHistory(code) {
+    const { session, hands, nominalBlinds } = await this.loadHandArchive(code);
+    return { code, session, hands, nominalBlinds };
+  }
+  async loadHandArchive(code) {
     const session = await this.storage.get(`session:${code}`);
     requireState(session, 'Game history is unavailable', 404);
     const hands = [];
@@ -197,7 +201,30 @@ export class TableService {
     const room = await this.storage.get(`room:${code}`);
     const settings = room?.settings || session?.settings;
     const nominalBlinds = settings ? { sb: settings.sb, bb: settings.bb } : undefined;
-    return { code, session, hands, nominalBlinds };
+    return { code, session, hands, nominalBlinds, roomHistory: room?.phase === 'closed' ? room.history || [] : [] };
+  }
+  async pastGameHands(code) {
+    const { session, hands, roomHistory } = await this.loadHandArchive(code);
+    const byNumber = new Map([...roomHistory, ...hands].map(hand => [hand.number, hand]));
+    // The hand audit contains folded hole cards and internal IDs. Return only
+    // the same community cards, public showdown cards and details shown live.
+    return {
+      hands: [...byNumber.values()].sort((a, b) => b.number - a.number).map(hand => ({
+        number: hand.number,
+        game: hand.game,
+        board: hand.board || [],
+        boards: hand.boards || [],
+        runCount: hand.runCount,
+        pot: hand.pot,
+        actions: hand.actions || [],
+        showdown: (hand.showdown || []).map(({ name, cards }) => ({ name, cards })),
+        result: (hand.result || []).map(({ name, amount, wonAmount, description, hand, returnedAmount, runHands }) => ({
+          name, amount, wonAmount, description, hand, returnedAmount,
+          runHands: (runHands || []).map(({ run, description, wonAmount }) => ({ run, description, wonAmount }))
+        }))
+      })),
+      expectedHands: session.completed
+    };
   }
   async handData({ codes, from, to } = {}) {
     if (codes !== undefined) {
