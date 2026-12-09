@@ -605,3 +605,44 @@ test('a late or stale time extension cannot spend a credit on a later decision',
   await assert.rejects(f.service.execute(actor, late, room.deadline + 1), /betting decision has changed/);
   assert.equal((await f.service.snapshot(actor, f.code)).extraTimeLeft, 3);
 });
+test('all eligible players can vote on the same displayed runout prompt', async () => {
+  const { storage, service, players, code, send } = await fixture();
+  await send(players[0], 'deal');
+  let r = await storage.get(`room:${code}`);
+  const first = r.turn;
+  const legal = (await service.snapshot(first, code)).legal;
+  await send(first, 'raise', { amount: legal.max });
+  r = await storage.get(`room:${code}`);
+  await send(r.turn, 'call');
+  r = await storage.get(`room:${code}`);
+  assert.equal(r.phase, 'runout_vote');
+  const envelopes = await Promise.all(players.map(async player => commandEnvelope(
+    { type: 'runout_vote', code, choice: 2 }, await service.snapshot(player, code))));
+  assert.equal(envelopes[0].version, envelopes[1].version);
+  const [firstVote, secondVote] = await Promise.all(players.map((player, i) =>
+    service.execute(player, envelopes[i], r.runVote.opensAt + 20)));
+  assert.ok(secondVote.ack.version > firstVote.ack.version);
+  const replay = await service.execute(players[0], envelopes[0], r.runVote.opensAt + 30);
+  assert.equal(replay.replayed, true);
+  const olderOwnVote = {...envelopes[0], commandId: crypto.randomUUID(), choice: 1};
+  await assert.rejects(service.execute(players[0], olderOwnVote, r.runVote.opensAt + 30), {status:409});
+  const wrongHand = {...envelopes[0], commandId: crypto.randomUUID(), handId: 0};
+  await assert.rejects(service.execute(players[0], wrongHand, r.runVote.opensAt + 30), {status:409});
+  const current = await service.snapshot(players[0], code);
+  assert.equal('updatedVersion' in current.runVote.voters[0], false);
+  const lateVote = commandEnvelope({type:'runout_vote', code, choice:1}, current);
+  await assert.rejects(service.execute(players[0], lateVote, r.runVote.deadline), /vote is closed/);
+  await service.advance(r.runVote.deadline);
+  assert.equal((await storage.get(`room:${code}`)).runCount, 2);
+});
+
+test('only game-changing advances request a state broadcast', async () => {
+  const { storage, service, players, code, send } = await fixture();
+  assert.equal(await service.advance(), null);
+  await send(players[0], 'deal');
+  const before = await storage.get(`room:${code}`);
+  assert.equal(await service.advance(before.deadline - 1), null);
+  assert.equal((await storage.get(`room:${code}`)).version, before.version);
+  assert.equal(await service.advance(before.deadline), code);
+  assert.ok((await storage.get(`room:${code}`)).version > before.version);
+});

@@ -100,11 +100,12 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     });
     assert.equal(status, headers.Cookie ? 403 : 401);
   }
-  async function api(token, input, code) {
+  async function api(token, input, code, presence = false) {
     const res = await request(new URL(input ? '/api/poker' : `/api/poker?code=${code}`, base), {
       method: input ? 'POST' : 'GET',
       headers: {
         Cookie: cookies.get(token),
+        ...(presence && {'X-Poker-Presence': 'poll'}),
         ...(input && {
           'Content-Type': 'application/json'
         })
@@ -197,6 +198,26 @@ export async function runApiSuite(base, restart, environment = 'staging') {
     let h = await peer(host);
     const f = await peer(friend);
     console.log('Verified player login, shared lobby and private socket snapshots.');
+    const viewers = [h, f, unseated];
+    // Flush any existing join/presence frames on every socket before taking a baseline.
+    await Promise.all(viewers.map(async client => {
+      const start = client.messages.length;
+      client.socket.send(JSON.stringify({protocol:4,type:'resync'}));
+      await waitFor(() => client.messages.slice(start).find(m => m.type === 'state'));
+    }));
+    const cutoffs = viewers.map(client => client.messages.length);
+    const reads = await Promise.all([host, friend, observer, host, friend, observer].map(
+      token => api(token, null, code, token === observer)));
+    assert.ok(reads.every(r => r.version === reads[0].version));
+    // A pong is ordered after any push already enqueued on that socket.
+    await Promise.all(viewers.map(async (client, index) => {
+      client.socket.send(JSON.stringify({protocol:4,type:'ping'}));
+      await waitFor(() => client.messages.slice(cutoffs[index]).find(m => m.type === 'pong'));
+      assert.equal(client.messages.slice(cutoffs[index]).filter(m => m.type === 'state').length, 0);
+    }));
+    console.log('Verified six concurrent read-only snapshots produce zero peer state frames.');
+    // Only the observer needed an HTTP presence lease for this check. Host must
+    // still transition to disconnected on socket close in the following test.
     // A closed socket changes presence, never seating or the chip ledger.
     const beforeDisconnect = await api(friend, null, code);
     assert.equal(beforeDisconnect.players.find(p => p.name === 'Integration Host').disconnected, false);

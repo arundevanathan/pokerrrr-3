@@ -46,8 +46,19 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
   }
 
   // Serialize fetches, alarms and socket callbacks across asynchronous awaits.
-  private serial<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(work);
+  private serial<T>(work: () => Promise<T>, category = 'maintenance'): Promise<T> {
+    const enqueued = performance.now();
+    const result = this.queue.then(async () => {
+      const started = performance.now();
+      try { return await work(); }
+      finally {
+        const queueMs = Math.round(started - enqueued);
+        const workMs = Math.round(performance.now() - started);
+        if (Math.random() < (queueMs >= 100 || workMs >= 250 ? .10 : .01)) {
+          console.log({event: 'table_work_timing', category, queueMs, workMs});
+        }
+      }
+    });
     this.queue = result.catch(() => { });
     return result;
   }
@@ -92,9 +103,17 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
     }
   }
   fetch(request: Request) {
+    const url = new URL(request.url);
+    // Only emit coarse, fixed categories; never include codes, queries or identities.
+    const category = url.pathname === '/api/poker' ? (request.method === 'POST' ? 'http_command' : 'http_snapshot')
+      : url.pathname === '/api/poker/socket' ? 'socket_open'
+      : url.pathname === '/api/lobby' ? 'lobby'
+      : url.pathname === '/api/chat' ? 'chat'
+      : url.pathname === '/api/history' || url.pathname === '/api/hand-history' ||
+        url.pathname === '/api/settlement' || url.pathname === '/api/club-accounting' ? 'history_accounting' : 'other_http';
     return this.serial(async () => {
       let advanced: string | null = null;
-      const url = new URL(request.url);
+      let presenceChanged = false;
       const isChat = url.pathname === '/api/chat';
       try {
         if (url.pathname === '/api/players' && request.method === 'GET') return json({
@@ -169,8 +188,12 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         }
         if (request.headers.get('X-Poker-Presence') === 'poll') {
           const leases = await this.ctx.storage.get<Record<string, number>>('presence:http') || {};
-          leases[token] = Date.now();
-          for (const id of Object.keys(leases)) if (leases[id] + 15000 <= Date.now()) delete leases[id];
+          const now = Date.now();
+          if (!leases[token] || leases[token] + 15000 <= now) {
+            presenceChanged = !(await this.presence()).connected.has(token);
+          }
+          leases[token] = now;
+          for (const id of Object.keys(leases)) if (leases[id] + 15000 <= now) delete leases[id];
           await this.ctx.storage.put('presence:http', leases);
         }
         if (['/api/reactions', '/api/chat'].includes(url.pathname)) {
@@ -306,7 +329,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         if (['stand_up', 'cancel_stand_up', 'set_away'].includes(input.type) && !reactionsEnabled(this.env.APP_ENV)) throw new TableError('This control is not enabled', 403);
         if (['create', 'join'].includes(input.type)) input.name = player.name;
         const result = await this.service.execute(token, input);
-        if (advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
+        if (!result.replayed && advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
         return json({
           ...await this.withPresence(result.snapshot),
           ack: result.ack
@@ -328,12 +351,13 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         }, 503);
       } finally {
         if (advanced) await this.broadcast(advanced);
+        else if (presenceChanged) await this.broadcast();
         // Optional effects cannot turn a successful poker command into an error.
         if (!isChat) {
           try { await this.maintainSocial(); } catch (error) { console.error('Social maintenance failed', error); }
         }
       }
-    });
+    }, category);
   }
   webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     return this.serial(async () => {
@@ -358,7 +382,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
           const result = await this.service.execute(peer.playerId, input.input);
           socket.send(JSON.stringify({ protocol: PROTOCOL_VERSION, type: 'command_result', commandId,
             snapshot: { ...await this.withPresence(result.snapshot), ack: result.ack } }));
-          if (advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
+          if (!result.replayed && advanced !== result.snapshot.code) await this.broadcast(result.snapshot.code);
         } else if (input.type === 'ping') {
           socket.send(JSON.stringify({ type: 'pong', protocol: PROTOCOL_VERSION }));
           if (!wasConnected) {
@@ -378,7 +402,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         if (advanced) await this.broadcast(advanced);
         try { await this.maintainSocial(); } catch (error) { console.error('Socket maintenance failed', error); }
       }
-    });
+    }, 'socket_message');
   }
   private async advanceTable() {
     const { connected } = await this.presence();
@@ -452,6 +476,7 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
     await this.broadcastRiverKings(code);
     const sockets = this.ctx.getWebSockets();
     if (!sockets.length) return;
+    const started = performance.now();
     const context = await this.stateContext(code);
     for (const socket of sockets) {
       try {
@@ -459,6 +484,10 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
       } catch {
         try { socket.close(1011, 'Please reconnect'); } catch { }
       }
+    }
+    const workMs = Math.round(performance.now() - started);
+    if (Math.random() < (workMs >= 100 ? .10 : .02)) {
+      console.log({event: 'table_state_fanout', sockets: sockets.length, workMs, handCount: context.raw?.history?.length ?? 0});
     }
   }
   // Claim before socket delivery. A lost connection may miss a celebration;
@@ -549,7 +578,8 @@ export class ClubTable extends DurableObject<Cloudflare.Env> {
         if (!peer?.lastSeenAt || peer.lastSeenAt + 15000 <= Date.now()) { try { socket.close(4000, 'Heartbeat expired'); } catch { } }
       }
       const code = await this.advanceTable();
-      if (code) await this.broadcast(code);
+      // Lease expiry may change what seats show even without a game-state write.
+      if (code || await this.ctx.storage.get<string>('active')) await this.broadcast(code || undefined);
       try { await this.maintainSocial(); } catch (error) {
         console.error('Social alarm failed', error);
         // Retry independently; betting state has already committed.

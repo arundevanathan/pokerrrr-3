@@ -340,6 +340,13 @@ export class TableService {
                 input.decision !== bettingDecision(room, legal(room, token))) {
               throw new TableError('This betting decision has changed. Review the table.', 409, view(room, token, now, true));
             }
+          } else if (input.type === 'runout_vote') {
+            // Other eligible players' votes do not invalidate this hand's prompt.
+            // Reject a command older than this same player's last accepted choice.
+            const voter = room.runVote?.voters.find(v => v.id === token);
+            requireState(input.handId === (room.handStartedAt || 0), 'This hand has changed. Review the table.');
+            requireState(input.version <= room.version && input.version >= (voter?.updatedVersion ?? 0),
+              'Your vote has changed. Review the latest choice.');
           } else if (input.type !== 'extend_session') {
             requireState(input.version === room.version, 'The table changed. Review your turn and try again.');
             requireState(input.handId === (room.handStartedAt || 0), 'This hand has changed. Review the table.');
@@ -348,6 +355,7 @@ export class TableService {
         // Presentation is a server rule, not just a disabled client button.
         if (input.type === 'deal' && room.phase === 'showdown') requireState(now >= room.payoutFinishedAt, 'Wait for payouts to finish');
         command(room, token, input, now);
+        if (input.type === 'runout_vote') room.runVote.voters.find(v => v.id === token).updatedVersion = previous.version + 1;
         // New joins/reloads can enable a countdown without an HTTP polling loop.
         if (room.phase === 'showdown' && !room.nextDealAt) tick(room, now);
       }
@@ -379,12 +387,13 @@ export class TableService {
       }
       const previous = await tx.get(`room:${code}`),
         room = structuredClone(previous);
-      if (tick(room, now, true, connected)) await this.save(tx, previous, room);
-  else {
-        const deadline = nextDeadline(room, Boolean(connected));
-        await scheduleAlarm(tx, deadline === null ? null : Math.max(now + 1, deadline));
+      if (tick(room, now, true, connected)) {
+        await this.save(tx, previous, room);
+        return code;
       }
-      return code;
+      const deadline = nextDeadline(room, Boolean(connected));
+      await scheduleAlarm(tx, deadline === null ? null : Math.max(now + 1, deadline));
+      return null; // A read that did not advance the game should not fan out another snapshot.
     });
   }
 }
