@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountingWeeks, OPENING_WEEK } from '../lib/club-accounting.mjs';
+import { accountingWeeks, formatAccountingRange, OPENING_WEEK } from '../lib/club-accounting.mjs';
 import { clubAccounting } from '../server/club-accounting.mjs';
 
 const at = value => Date.parse(value + '+05:30');
 const next = at('2026-12-14T06:00:00');
+
+test('leaderboard date ranges show inclusive club weeks and open cycles in IST', () => {
+  assert.equal(formatAccountingRange(OPENING_WEEK, next, true), '7–13 Dec');
+  assert.equal(formatAccountingRange(OPENING_WEEK, next), '7–13 Dec 2026');
+  assert.equal(formatAccountingRange(OPENING_WEEK, null), '7 Dec 2026 – Today');
+  const early = at('2026-12-10T22:00:00');
+  assert.equal(formatAccountingRange(OPENING_WEEK, early), '7–10 Dec 2026');
+  assert.equal(formatAccountingRange(early, next, true), '10–13 Dec');
+  assert.equal(formatAccountingRange(early, early + 1), '10 Dec 2026');
+  const yearEnd = formatAccountingRange(at('2026-12-28T06:00:00'), at('2027-01-04T06:00:00'));
+  assert.equal(yearEnd.replace(/\s/g, ' '), '28 Dec 2026 – 3 Jan 2027');
+});
+
 const roster = [{ id: 'd', name: 'Dunzo' }, { id: 'i', name: 'Ishita' }, { id: 'v', name: 'Varun' }];
 const [admin, , member] = roster;
 function game(code, createdAt, [d, i, v] = [3000, 2000, -5000], closedAt = createdAt + 60000) {

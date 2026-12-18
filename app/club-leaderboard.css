@@ -5,6 +5,13 @@
 .club-leaderboard select {
   max-width: min(100%, 26rem);
 }
+.club-leaderboard .accounting-controls label {
+  max-width: 100%;
+}
+.club-leaderboard .accounting-week-status {
+  display: block;
+  margin-top: 2px;
+}
 .club-leaderboard .history-table-scroll td,
 .club-leaderboard .history-table-scroll th {
   white-space: nowrap;

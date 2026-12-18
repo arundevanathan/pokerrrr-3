@@ -2,6 +2,7 @@
 
 import './club-leaderboard.css';
 import { useEffect, useState } from 'react';
+import { formatAccountingRange } from '../lib/club-accounting.mjs';
 
 type Balance = { id: string; name: string; net: number };
 type Week = {
@@ -28,9 +29,6 @@ type Leaderboard = {
 type Sample = Leaderboard & { previews: { completed: Preview; current: Preview } };
 type AccountingData = Leaderboard & { sample?: Sample };
 
-const day = new Intl.DateTimeFormat('en-IN', {
-  timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric'
-});
 const instant = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short'
 });
@@ -193,14 +191,17 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
       <div className="history-toolbar accounting-controls">
         {tab === 'weekly' ? <>
           <select aria-label="Leaderboard week" value={weekIndex} onChange={event => setWeekIndex(Number(event.target.value))}>
-            <option value={0}>This week</option><option value={1}>Last week</option><option value={2}>2 weeks ago</option>
-            {sample && <option value={3}>3 weeks ago</option>}
+            {view.weekly.map((item, index) =>
+              <option key={item.start} value={index}>
+                {index === 0 ? 'This week' : index === 1 ? 'Last week' : `${index} weeks ago`} · {formatAccountingRange(item.start, item.end)}
+              </option>
+            )}
           </select>
           {week && <small>{instant.format(week.start)} – {instant.format(week.end)} IST{week.pending && !week.current ? ' · Game in progress' : ''}</small>}
         </> : <>
           <label>Cycle <select value={paid?.id || ''} onChange={event => { setCycleId(event.target.value); setSettleError(''); }}>
-            <option value="">Open · {day.format(view.monthly.start)}</option>
-            {view.history.map(item => <option key={item.id} value={item.id}>Paid · {instant.format(item.start)} – {instant.format(item.end)}</option>)}
+            <option value="">{formatAccountingRange(view.monthly.start, null)}</option>
+            {view.history.map(item => <option key={item.id} value={item.id}>Paid · {formatAccountingRange(item.start, item.end)}</option>)}
           </select></label>
         </>}
         {tab === 'monthly' && !paid && <button className="secondary" onClick={() => { resetPreview(); setIncludeCurrent(false); setSettling(true); }}>Settle up</button>}
@@ -209,7 +210,8 @@ export function ClubLeaderboard({ playerId, refreshKey }: { playerId: string; re
         <table>
           <thead><tr><th scope="col">Player</th>{weeks.map(item =>
             <th scope="col" key={item.start} title={`${instant.format(item.start)} – ${instant.format(item.end)} IST`}>
-              {day.format(item.start)}{item.current ? ' · Active' : item.pending ? ' · Pending' : ''}
+              {formatAccountingRange(item.start, item.end, true)}
+              {(item.current || item.pending) && <span className="accounting-week-status">{item.current ? 'Active' : 'Pending'}</span>}
             </th>
           )}<th scope="col" className="accounting-total">Total</th></tr></thead>
           <tbody>{rows(totals || [], view.roster).map(p =>
