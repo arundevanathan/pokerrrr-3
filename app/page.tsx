@@ -949,7 +949,7 @@ export default function Home() {
             })}
 
             <TableMotion room={room} mySeat={me?.seat || 0} effects={effects} />
-            {enableReactions && <TableReactions forceSitOut={seated && !me.away && !me.pendingSeatAction && !room.terminationPending ? target => setForceTarget({ code: room.code, id: target.id, name: target.name }) : undefined} room={room} mySeat={me?.seat || 0} reactions={{ ...reactions, send: async reaction => {
+            {enableReactions && <TableReactions accountName={player?.name} forceSitOut={seated && !me.away && !me.pendingSeatAction && !room.terminationPending ? target => setForceTarget({ code: room.code, id: target.id, name: target.name }) : undefined} room={room} mySeat={me?.seat || 0} reactions={{ ...reactions, send: async reaction => {
               const target = room.players.find((p: any) => !p.left && p.seat === reactions.target);
               const sent = await reactions.send(reaction);
               if (sent && demo.current && target) social.practiceEntry({ kind: 'reaction', reaction, to: { name: target.name, seat: target.seat } });

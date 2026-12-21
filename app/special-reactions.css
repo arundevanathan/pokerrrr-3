@@ -1,0 +1,98 @@
+/* Keep ten choices in the same two rows as the regular picker. */
+.reaction-picker .reaction-choices[data-expanded="true"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+.reaction-picker .reaction-choices[data-expanded="true"] button { padding: 1px; }
+
+.pail-flight, .pail-stream, .pail-impact svg, .pail-impact i, .pail-flight .pail-fill {
+  animation: var(--effect) var(--reaction-duration) linear var(--reaction-delay) both;
+}
+.pail-flight {
+  --effect: carry-pail;
+  position: absolute;
+  width: 64px;
+  height: 64px;
+  margin: -32px;
+  filter: drop-shadow(0 4px 4px #0009);
+}
+.pail-flight svg { width: 100%; height: 100%; }
+.pail-flight .pail-fill { --effect: empty-pail; }
+@keyframes empty-pail { 0%, 42% { opacity: 1; } 59%, 100% { opacity: 0; } }
+@keyframes carry-pail {
+  0% { left: var(--reaction-from-x); top: var(--reaction-from-y); transform: scale(.6); opacity: 0; }
+  4% { opacity: 1; }
+  16% { left: var(--reaction-arc-x); top: var(--reaction-arc-y); transform: rotate(-9deg); }
+  30%, 100% { left: var(--reaction-to-x); top: calc(var(--reaction-to-y) - var(--bucket-lift)); }
+  30% { transform: rotate(0); }
+  36% { transform: rotate(-12deg); }
+  45% { transform: translateX(-14px) rotate(98deg); }
+  56% { transform: translateX(-6px) rotate(154deg); }
+  64% { transform: translateX(-2px) rotate(174deg); opacity: 1; }
+  77%, 100% { transform: translateY(-10px) rotate(155deg) scale(.85); opacity: 0; }
+}
+.pail-stream {
+  --effect: pour-water;
+  position: absolute;
+  left: var(--reaction-to-x);
+  top: calc(var(--reaction-to-y) - var(--bucket-lift));
+  width: 42px;
+  margin-left: -21px;
+  height: calc(var(--bucket-lift) + 12px);
+  background: linear-gradient(95deg, #bbfaff, #008eefcc 17%, #80ecff 30%, #efffff 38%, #22adf5cc 50%, #069de6dd 75%, #bfffff);
+  clip-path: polygon(10% 0, 90% 0, 76% 36%, 100% 100%, 0 100%, 20% 40%);
+  transform-origin: top;
+}
+@keyframes pour-water {
+  0%, 43% { transform: scale(.4, 0); }
+  50% { transform: scale(.85, 1); }
+  55% { transform: scale(1.25, 1); }
+  60% { transform: scale(.88, 1); }
+  66%, 100% { transform: translateY(98%) scale(.2, 0); }
+}
+.reaction-at-target.pail-impact { width: 124px; height: 124px; }
+.pail-impact svg { --effect: water-crown; }
+@keyframes water-crown {
+  0%, 49% { opacity: 0; transform: scale(.12); }
+  51% { opacity: 1; }
+  57% { transform: scale(1.08); }
+  63% { transform: scale(.89) rotate(14deg); opacity: 1; }
+  82%, 100% { transform: translateY(35px) scale(1.2,.65); opacity: 0; }
+}
+.pail-impact i {
+  --effect: spray-water;
+  position: absolute;
+  left: 50%; top: 50%;
+  background: radial-gradient(ellipse at 35% 30%, white, #69ecff 37%, #018de3);
+  border-radius: 55% 45% 60% 40%;
+}
+@keyframes spray-water {
+  0%, 50% { transform: scale(0); opacity: 0; }
+  52%, 75% { opacity: 1; }
+  65% { transform: translate(var(--dx), var(--dy)) rotate(65deg); }
+  91%, 100% { transform: translate(calc(var(--dx) * 1.36), calc(var(--dy) + 78px)) scale(.45); opacity: 0; }
+}
+.social-flight.dance-flight { height: 108px; width: 90px; }
+.dance-flight svg, .dance-flight g.dance-skirt, .dance-flight .dance-kick {
+  animation: var(--step) 600ms ease-in-out calc(var(--reaction-delay) + 60ms) 4 both;
+  transform-origin: 50% 90%;
+}
+.dance-flight svg { --step: dance-step; }
+.dance-flight g.dance-skirt { --step: silk-turn; transform-origin: 50% 44%; }
+.dance-flight .dance-kick { --step: heel-kick; transform-origin: 52% 54%; }
+@keyframes dance-step {
+  0%, 100% { transform: rotate(-12deg); }
+  25%, 75% { transform: translateY(-10px) rotate(2deg); }
+  50% { transform: rotate(12deg); }
+}
+@keyframes silk-turn {
+  0%, 100% { transform: rotate(17deg); }
+  30%, 78% { transform: scaleX(.65); }
+  52% { transform: rotate(-23deg) scaleX(-1); }
+}
+@keyframes heel-kick { 0%, 100% { transform: rotate(32deg); } 50% { transform: rotate(-22deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .pail-flight { animation: none; left: var(--reaction-to-x); top: var(--reaction-to-y); }
+  .pail-stream, .pail-impact { display: none; }
+  .dance-flight svg, .dance-flight g.dance-skirt, .dance-flight .dance-kick { animation: none; }
+}

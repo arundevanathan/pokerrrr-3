@@ -158,6 +158,19 @@ export class PokerAudio {
       noise(impact + .021, .085, 1060, .11);
       noise(impact + .048, .034, 2760, .042);
       noise(impact + .062, .13, 380, .07);
+    } else if (kind === 'bucket') {
+      if (delayMs + 680 >= 0) tone(impact - .32, 820, .09, .038, .84, 'triangle');
+      noise(impact, .12, 460, .23);
+      noise(impact + .014, .34, 1640, .18);
+      noise(impact + .11, .38, 3700, .072);
+      [720, 1050, 890, 1340].forEach((hz, i) => tone(impact + .31 + i * .074, hz, .06, .032, 1.45));
+    } else if (kind === 'dance') {
+      [440, 554, 659, 880].forEach((hz, i) => {
+        const beat = impact + i * .3;
+        tone(beat, 124, .105, .105, .46);
+        tone(beat, hz, .14, .043, .99, 'triangle');
+        noise(beat + .15, .045, 4600, .033);
+      });
     } else if (kind === 'eggSplat') {
       // Brittle shell first, then the thicker wet slap underneath.
       noise(impact, .027, 2990, .14);
