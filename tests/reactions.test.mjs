@@ -22,7 +22,7 @@ test('standing senders animate from the spectator area; malformed or unknown eff
 });
 
 test('every catalogue effect has independent freshness timing', () => {
-  assert.deepEqual(Object.keys(REACTIONS), ['chappal', 'cheers', 'tomato', 'laugh', 'lucky', 'badBeat', 'bluffer', 'eggSplat']);
+  assert.deepEqual(Object.keys(REACTIONS), ['chappal', 'cheers', 'tomato', 'laugh', 'lucky', 'badBeat', 'bluffer', 'eggSplat', 'dance', 'bucket']);
   assert.equal(REACTIONS.bluffer.label, 'Bullshit');
   for (const retired of ['money', 'crown', 'duck', 'punch']) {
     assert.ok(reactionHistoryLabel(retired)?.label);
