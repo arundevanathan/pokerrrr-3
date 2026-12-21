@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { roomCode } from '../lib/protocol/poker.mjs';
 import { historyPlayerKey } from '../lib/game-history.mjs';
-import { reactionDefinition, REACTION_COOLDOWN_MS, REACTION_LEAD_MS } from '../lib/reactions.mjs';
+import { canSendReaction, reactionDefinition, REACTION_COOLDOWN_MS, REACTION_LEAD_MS } from '../lib/reactions.mjs';
 import { TableError } from './table-service.mjs';
 
 const base = { code: roomCode, requestId: z.string().uuid() };
@@ -73,6 +73,7 @@ export class SocialService {
       } else {
         const definition = reactionDefinition(input.reaction);
         fail(definition, 'Unknown reaction', 400);
+        fail(canSendReaction(input.reaction, player.name), 'Reaction unavailable for this account', 403);
         const to = room.players.find(p => p.seat === input.targetSeat && !p.left);
         fail(to && to.id !== player.id, 'Choose another seated player', 400);
         meta.queue = meta.queue.filter(q => reactionDefinition(q.reaction) && q.expiresAt > now);

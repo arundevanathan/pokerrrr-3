@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type ComponentType, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { reactionRenderers } from './reaction-art';
-import { REACTIONS, effectDefinition } from '../lib/reactions.mjs';
+import { canSendReaction, REACTIONS, effectDefinition } from '../lib/reactions.mjs';
 import { tableSeatPosition, seatTop } from '../lib/table-presentation.mjs';
 import { type PokerAudio, type PokerSound } from '../lib/poker-audio';
 import { type ReactionEvent, type ReactionRoom, type ReactionPlayer, useReactions } from '../lib/client/use-reactions';
@@ -59,7 +59,7 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
     setKingTarget(overlay.current?.closest('.table-stage')?.querySelector(`[data-seat-index="${event.to.seat}"] .seat-info`) || null);
   }, [event.reaction, event.to.seat]);
   useEffect(() => {
-    if (!['riverKingSplash', 'bluffer', 'eggSplat'].includes(event.reaction)) return;
+    if (!['riverKingSplash', 'bluffer', 'eggSplat', 'bucket', 'dance'].includes(event.reaction)) return;
     const layer = overlay.current;
     const stage = layer?.closest('.table-stage');
     if (!layer || !stage) return;
@@ -78,6 +78,7 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
         '--reaction-from-x': fx, '--reaction-from-y': fy, '--reaction-to-x': tx, '--reaction-to-y': ty,
         '--reaction-arc-x': (fx + tx) / 2, '--reaction-arc-y': Math.max(22, (fy + ty) / 2 - 43)
       })) layer.style.setProperty(name, `${value}px`);
+      layer.style.setProperty('--bucket-lift', `${Math.max(36, Math.min(74, ty - 30))}px`);
       layer.style.setProperty('--trident-angle', `${Math.atan2(ty - fy, tx - fx)}rad`);
       layer.style.setProperty('--reaction-facing', fx <= tx ? '1' : '-1');
     };
@@ -130,8 +131,9 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
   } as CSSProperties}><Animation /></div>, kingTarget)}</>;
 }
 
-export function TableReactions({ room, mySeat, reactions, audio, forceSitOut }: {
+export function TableReactions({ accountName, room, mySeat, reactions, audio, forceSitOut }: {
   forceSitOut?: (target: ReactionPlayer) => void;
+  accountName?: string;
   room: ReactionRoom; mySeat: number; reactions: ReturnType<typeof useReactions>; audio: PokerAudio | null;
 }) {
   useEffect(() => {
@@ -152,6 +154,7 @@ export function TableReactions({ room, mySeat, reactions, audio, forceSitOut }: 
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); };
   }, [target, reactions]);
+  const choices = Object.values(REACTIONS).filter(item => canSendReaction(item.id, accountName));
   const pos = target ? tableSeatPosition(room, target.seat, mySeat) : null;
   return <>
     {target && pos && room.phase !== 'closed' && <div className={`reaction-picker ${pos.y > 60 ? 'above-seat' : 'below-seat'}`} data-reaction-picker role="dialog" aria-label={`Reactions for ${target.name}`} style={{
@@ -159,7 +162,7 @@ export function TableReactions({ room, mySeat, reactions, audio, forceSitOut }: 
       top: `clamp(12px, calc(${seatTop(pos.y)} ${pos.y > 60 ? '- 210px' : '+ 38px'}), calc(100% - ${forceSitOut ? 238 : 190}px))`
     }}>
       <div className="reaction-picker-heading"><span>Send to <b>{target.name}</b></span><button type="button" aria-label="Close reactions" onClick={() => reactions.setTarget(null)}>×</button></div>
-      <div className="reaction-choices" aria-busy={reactions.sending}>{Object.values(REACTIONS).map(definition => {
+      <div className="reaction-choices" data-expanded={choices.length > 8} aria-busy={reactions.sending}>{choices.map(definition => {
         const renderer = renderers[definition.id];
         if (!renderer) return null;
         return <button type="button" key={definition.id} disabled={reactions.sending} onClick={() => void reactions.send(definition.id)} title={definition.label} aria-label={`Send ${definition.label} to ${target.name}`}>

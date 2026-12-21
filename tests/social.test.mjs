@@ -12,6 +12,20 @@ async function fixture() {
 }
 const message = (text = 'hello', extra = {}) => ({ code: 'ABC234', requestId: crypto.randomUUID(), text, ...extra });
 const reaction = (targetSeat = 1, extra = {}) => ({ code: 'ABC234', requestId: crypto.randomUUID(), reaction: 'chappal', targetSeat, ...extra });
+for (const id of ['dance', 'bucket']) {
+  test(`${id} is restricted to Ishita and reaches the selected player`, async () => {
+    const { social } = await fixture();
+    const input = reaction(1, { reaction: id });
+    await assert.rejects(social.send(a, input, 'reaction', 10000), { status: 403 });
+    const ishita = { id: 'member-3', name: 'Ishita' };
+    await social.send(ishita, input, 'reaction', 10000);
+    const [event] = await social.drain('ABC234', 10001);
+    assert.equal(event.reaction, id);
+    assert.equal(event.from.name, 'Ishita');
+    assert.equal(event.to.seat, 1);
+  });
+}
+
 test('concurrent chat is ordered, plain text is preserved and same-id retry survives closure/restart', async () => {
   const f = await fixture(), input = message('<img src=x onerror=alert(1)>');
   const results = await Promise.all([f.social.send(a, input, 'message', 10000), f.social.send(b, message(), 'message', 10000)]);
