@@ -78,7 +78,11 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
         '--reaction-from-x': fx, '--reaction-from-y': fy, '--reaction-to-x': tx, '--reaction-to-y': ty,
         '--reaction-arc-x': (fx + tx) / 2, '--reaction-arc-y': Math.max(22, (fy + ty) / 2 - 43)
       })) layer.style.setProperty(name, `${value}px`);
-      layer.style.setProperty('--bucket-lift', `${Math.max(36, Math.min(74, ty - 30))}px`);
+      if (event.reaction === 'bucket') {
+        const scale = Math.min(.96, Math.max(.56, (ty + viewport.top - 4) / 140));
+        layer.style.setProperty('--pail-scale', String(scale));
+        layer.style.setProperty('--pail-offset', `${78 * scale}px`);
+      }
       layer.style.setProperty('--trident-angle', `${Math.atan2(ty - fy, tx - fx)}rad`);
       layer.style.setProperty('--reaction-facing', fx <= tx ? '1' : '-1');
     };
@@ -95,13 +99,17 @@ function ReactionAnimation({ event, room, mySeat, audio }: {
     if (!target || Date.now() > event.startedAt + definition.impactAt + 100) return;
     // A short physical jolt at contact sells the hit without moving the seat's
     // layout or interrupting the player clock, cards or betting controls.
-    const hit = target.animate([
+    const pouring = event.reaction === 'bucket';
+    const hit = target.animate(pouring ? [
+      { translate: '0 0', offset: 0 }, { translate: '0 5px', offset: .26 },
+      { translate: '0 3px', offset: .58 }, { translate: '0 0', offset: 1 }
+    ] : [
       { translate: '0 0', offset: 0 }, { translate: '5px 1px', offset: .18 },
       { translate: '-3px -1px', offset: .42 }, { translate: '2px 0', offset: .7 },
       { translate: '0 0', offset: 1 }
-    ], { duration: 130, delay: Math.max(0, event.startedAt + definition.impactAt - Date.now()), easing: 'ease-out' });
+    ], { duration: pouring ? 310 : 130, delay: Math.max(0, event.startedAt + definition.impactAt - Date.now()), easing: 'ease-out' });
     return () => hit.cancel();
-  }, [event.id, event.startedAt, event.to.seat, definition]);
+  }, [event.id, event.startedAt, event.to.seat, event.reaction, definition]);
   useEffect(() => {
     // Dropped/late effects never play a detached slap after the animation ends.
     if (definition && renderer && Date.now() < event.startedAt + definition.impactAt) audio?.play(renderer.sound, event.startedAt - Date.now());
@@ -138,9 +146,9 @@ export function TableReactions({ accountName, room, mySeat, reactions, audio, fo
 }) {
   useEffect(() => {
     // Warm the browser cache before an effect is triggered over a live table.
-    for (const name of ['lucky-bastard', 'bad-beat', 'river-king']) {
+    for (const name of ['lucky-bastard.gif', 'bad-beat.gif', 'river-king.gif', 'turn-v2.webp', 'pour-v2.webp']) {
       const image = new Image();
-      image.src = `/reactions/${name}.gif`;
+      image.src = `/reactions/${name}`;
     }
   }, []);
   const target = room.players.find((p: ReactionPlayer) => p.seat === reactions.target && !p.left && p.id !== room.me);
