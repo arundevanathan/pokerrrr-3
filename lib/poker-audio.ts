@@ -158,6 +158,29 @@ export class PokerAudio {
       noise(impact + .021, .085, 1060, .11);
       noise(impact + .048, .034, 2760, .042);
       noise(impact + .062, .13, 380, .07);
+    } else if (kind === 'bucket') {
+      // Handle against steel, then the weight of the pour and a spray tail.
+      if (delayMs + 640 >= 0) {
+        tone(impact - .32, 1080, .09, .022, .99);
+        tone(impact - .32, 1710, .07, .016, .99);
+      }
+      if (delayMs + 740 >= 0) noise(impact - .22, .24, 710, .055);
+      noise(impact, .14, 370, .23);
+      noise(impact + .012, .36, 1280, .18);
+      noise(impact + .09, .46, 3470, .09);
+      [.25, .33, .39, .53].forEach((offset, i) => noise(impact + offset, .065, 1630 + i * 460, .04));
+    } else if (kind === 'dance') {
+      // Heel strikes and paired hand claps in time with the two turns.
+      [0, .25, .5, .875, 1, 1.25].forEach((offset, i) => {
+        const beat = impact + offset;
+        if (i === 2 || i === 5) {
+          noise(beat, .047, 1410, .095);
+          noise(beat + .012, .074, 2200, .055);
+        } else {
+          tone(beat, 149, .071, .08, .56);
+          noise(beat, .032, 790, .08);
+        }
+      });
     } else if (kind === 'eggSplat') {
       // Brittle shell first, then the thicker wet slap underneath.
       noise(impact, .027, 2990, .14);

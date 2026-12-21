@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { Bucket, BucketAnimation, Dancer, DanceAnimation } from './special-reactions';
 import { BlufferIcon, EggIcon, BlufferAnimation, EggAnimation, TridentFlight } from './reaction-extras';
 import { type ComponentType } from 'react';
 import { type PokerSound } from '../lib/poker-audio';
@@ -116,6 +117,8 @@ export const reactionRenderers: Record<string, { Icon: ComponentType; Animation:
   lucky: { Icon: LuckyArt, Animation: LuckyAnimation, sound: 'lucky' },
   badBeat: { Icon: BadBeatArt, Animation: BadBeatAnimation, sound: 'badBeat' },
   bluffer: { Icon: BlufferIcon, Animation: BlufferAnimation, sound: 'bluffer' },
+  dance: { Icon: Dancer, Animation: DanceAnimation, sound: 'dance' },
+  bucket: { Icon: Bucket, Animation: BucketAnimation, sound: 'bucket' },
   eggSplat: { Icon: EggIcon, Animation: EggAnimation, sound: 'eggSplat' },
   riverKingSplash: { Icon: RiverKingArt, Animation: RiverSplashAnimation, sound: 'riverKingSplash' },
   riverKing: { Icon: RiverKingArt, Animation: RiverKingAnimation, sound: 'win' }

@@ -1,0 +1,82 @@
+/* Keep ten choices in the same two rows as the regular picker. */
+.reaction-picker .reaction-choices[data-expanded="true"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+}
+.reaction-picker .reaction-choices[data-expanded="true"] button { padding: 1px; }
+
+.pail-icon, .turn-icon {
+  display: block;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  background-repeat: no-repeat;
+}
+.pail-icon {
+  background-image: url('/reactions/pour-v2.webp');
+  background-size: 732.16px 570.24px;
+  background-position: -26px -4px;
+}
+.turn-icon {
+  background-image: url('/reactions/turn-v2.webp');
+  background-size: 160px 160px;
+  background-position: -80px 0;
+}
+
+.pail-travel, .turn-travel {
+  position: absolute;
+  left: var(--reaction-to-x);
+  top: var(--reaction-to-y);
+  pointer-events: none;
+  animation: var(--travel) var(--reaction-duration) linear var(--reaction-delay) both;
+}
+.pail-travel { --travel: weighted-pour; }
+.turn-travel { --travel: dance-entrance; }
+.pail-film, .turn-film {
+  position: absolute;
+  display: block;
+  width: 208px;
+  left: -104px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 3px 3px #0007);
+}
+.pail-film {
+  height: 216px;
+  top: -140px;
+  transform-origin: 104px 140px;
+  transform: scale(var(--pail-scale, .86));
+  background-image: url('/reactions/pour-v2.webp');
+}
+.turn-film {
+  height: 208px;
+  top: -113px;
+  transform: scale(.61);
+  background-image: url('/reactions/turn-v2.webp');
+}
+
+/* The bucket centre starts 78 source pixels above the eventual impact.
+   Drop the anchor at launch, then brake before the first water leaves the rim. */
+@keyframes weighted-pour {
+  0% {
+    left: var(--reaction-from-x); top: calc(var(--reaction-from-y) + var(--pail-offset, 67px));
+    opacity: 0; transform: scale(.8); animation-timing-function: cubic-bezier(.32,.11,.66,.55);
+  }
+  4% { opacity: 1; }
+  14% {
+    left: var(--reaction-arc-x); top: calc(var(--reaction-arc-y) + 26px);
+    transform: rotate(calc(-7deg * var(--reaction-facing))); animation-timing-function: ease-out;
+  }
+  27%, 100% { left: var(--reaction-to-x); top: var(--reaction-to-y); transform: none; }
+}
+@keyframes dance-entrance {
+  0% { left: var(--reaction-from-x); top: var(--reaction-from-y); opacity: 0; transform: scale(.64); }
+  5% { opacity: 1; }
+  12% { left: var(--reaction-arc-x); top: var(--reaction-arc-y); animation-timing-function: ease-out; }
+  26%, 100% { left: var(--reaction-to-x); top: var(--reaction-to-y); transform: scale(1); }
+  91% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pail-travel, .turn-travel { animation-name: reaction-caption; }
+  .pail-film { top: -62px; transform-origin: 104px 62px; }
+}
