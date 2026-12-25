@@ -714,7 +714,7 @@ export default function Home() {
   const reentryBuyin = me?.left ? me.reentryBuyin || 0 : 0;
   function chooseSeat(seat: number) {
     setSelectedSeat(seat);
-    setRebuy(me?.reentryBuyin || room.settings.buyin);
+    setRebuy(reentryBuyin || room.settings.buyin);
     setError('');
     setPanel('seat');
   }
@@ -1155,7 +1155,7 @@ export default function Home() {
         </>}
 
         {panel === 'seat' && <>
-          <h2>Load Chips</h2>
+          <h2>{reentryBuyin ? 'Return to the table' : 'Load Chips'}</h2>
           <p>Seat {(selectedSeat ?? 0) + 1}{handActive ? ' · Join from the next hand' : ''}</p>
           <form onSubmit={async e => {
             e.preventDefault();
@@ -1169,8 +1169,8 @@ export default function Home() {
               setPanel('');
             }
           }}>
-            {reentryBuyin ? <p>Same-game buy-in <strong>{fmt(reentryBuyin)} chips</strong></p> : <label>Chips<input type="number" min={room.settings.bb * 2} max={room.settings.maxBuyin} step={1} required value={rebuy} onChange={e => setRebuy(Number(e.target.value))} /></label>}
-            <button className="primary full" disabled={controlsBusy || selectedSeat === null || room.players.some((p: any) => !p.left && p.seat === selectedSeat) || room.terminationPending}>Load Chips</button>
+            {reentryBuyin ? <p>You cashed out <strong>{fmt(reentryBuyin)} chips</strong>. Returning with that stack leaves your buy-in total unchanged.</p> : <label>Chips<input type="number" min={room.settings.bb * 2} max={room.settings.maxBuyin} step={1} required value={rebuy} onChange={e => setRebuy(Number(e.target.value))} /></label>}
+            <button className="primary full" disabled={controlsBusy || selectedSeat === null || room.players.some((p: any) => !p.left && p.seat === selectedSeat) || room.terminationPending}>{reentryBuyin ? `Return with ${fmt(reentryBuyin)} chips` : 'Load Chips'}</button>
           </form>
           {selectedSeat !== null && room.players.some((p: any) => !p.left && p.seat === selectedSeat) && <p role="status">That seat is taken. Close this dialog and choose another seat.</p>}
           {error && <p className="error" role="alert">
@@ -1228,7 +1228,12 @@ export default function Home() {
         {panel === 'confirm' && <div className="confirm">
             <h2>{confirm === 'stand_up' ? 'Stand up?' : 'Terminate this game?'}</h2>
             <p>
-              {confirm === 'stand_up' ? (!(me?.away && !me.inHand) && (handActive || room.phase === 'showdown' && !effects.settled) ? 'Stand up and cash out after this hand and payouts? Your seat stays reserved until then. Returning requires a new buy-in.' : 'Stand up, cash out your chips and release your seat? Returning requires a new buy-in.') : handActive ? 'End the game for everyone after this hand and payouts? All players’ remaining chips will be cashed out.' : room.phase === 'showdown' && !effects.settled ? 'End the game for everyone after payouts finish and cash out all remaining chips?' : 'End the game for everyone and cash out all remaining chips?'}
+              {confirm === 'stand_up' ? <>
+                {!(me?.away && !me.inHand) && (handActive || room.phase === 'showdown' && !effects.settled)
+                  ? 'Your seat stays reserved until payouts finish. You’ll cash out your final stack.'
+                  : 'You’ll cash out your chips and release your seat.'}
+                {' '}Return to this game with the exact amount you cashed out. If you bust, you can buy in again.
+              </> : handActive ? 'End the game for everyone after this hand and payouts? All players’ remaining chips will be cashed out.' : room.phase === 'showdown' && !effects.settled ? 'End the game for everyone after payouts finish and cash out all remaining chips?' : 'End the game for everyone and cash out all remaining chips?'}
             </p>
             <div className="confirm-actions"><button className="secondary" disabled={busy} onClick={() => { setConfirm(''); setPanel('menu'); }}>Cancel</button>
             <button className="primary" disabled={controlsBusy || Boolean(room.terminationPending)} onClick={async () => {
