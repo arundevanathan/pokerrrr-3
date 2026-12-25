@@ -1,5 +1,5 @@
 import { historyRange, aggregateGames, suggestedPayments, householdPair, historyPlayerKey, publicHistory } from '../lib/game-history.mjs';
-import { compactRoomHistory, newRoom, command, view, tick, legal, bettingDecision, isBustedSeat } from '../lib/poker.mjs';
+import { compactRoomHistory, newRoom, command, view, tick, legal, bettingDecision, isBustedSeat, rankingBalances } from '../lib/poker.mjs';
 import { parseCommand, playerToken, roomCode } from '../lib/protocol/poker.mjs';
 import { advanceArchiveRevision, archiveRevision } from '../lib/archive-revision.mjs';
 import { scanPrefix, readIndexed, compareClosed, closedRows } from './archive-index.mjs';
@@ -110,16 +110,10 @@ export class TableService {
           code: room.code,
           createdAt: room.createdAt,
           closedAt: room.closedAt,
-          players: room.players.map(({
-            id,
-            name,
-            buyins,
-            cashout
-          }) => ({
-            id,
-            name,
-            buyins,
-            cashout
+          players: room.players.map(player => ({
+            id: player.id,
+            name: player.name,
+            ...rankingBalances(player)
           })),
           completed: room.completed
         });

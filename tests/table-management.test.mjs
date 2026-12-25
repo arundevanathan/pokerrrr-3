@@ -30,7 +30,7 @@ for (const game of ['NLH', 'PLO4', 'PLO5']) test(`${game}: all-in departure wait
   const expected = player.stack;
   tick(r, r.payoutFinishedAt); assert.equal(player.left, true); assert.equal(player.cashout, expected); assert.equal(player.stack, 0);
   tick(r, r.payoutFinishedAt + 1); assert.equal(player.cashout, expected);
-  const reentry = Math.min(expected || 1000, 1000);
+  const reentry = expected || 1000;
   command(r, player.id, { type: 'join', seat: 4, buyin: reentry }, r.payoutFinishedAt + 2);
   assert.equal(player.buyins, 1000 + reentry); assert.equal(player.cashout, expected); assert.equal(player.stack, reentry); assert.equal(player.inHand, false);
   assert.equal(r.players.reduce((s, p) => s + p.stack + p.cashout - p.buyins, 0), 0);
@@ -64,13 +64,18 @@ test('cash-out, ledger, receipt and termination are atomic and idempotent across
   let ledger = [...(await storage.list({ prefix: `accounting:${code}:` })).values()].filter(v => v?.kind);
   assert.deepEqual(ledger.map(e => [e.kind, e.amount]), [['buy_in', 1000], ['cash_out', 1000]]);
   assert.equal(result.snapshot.players[0].left, true);
-  result = await service.execute(ids[0], commandEnvelope({ type: 'join', code, seat: 3, name: 'Alice', buyin: 1000 }), 10003);
+  const join = commandEnvelope({ type: 'join', code, seat: 3, name: 'Alice', buyin: 1000 });
+  result = await service.execute(ids[0], join, 10003);
+  const replay = await new TableService(storage).execute(ids[0], join, 10003);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.snapshot.players[0].buyins, 1000);
+  assert.equal(replay.snapshot.players[0].cashout, 0);
   const end = commandEnvelope({ type: 'end', code }, result.snapshot);
   await service.execute(ids[0], end, 10004); await new TableService(storage).execute(ids[0], end, 10005);
   ledger = [...(await storage.list({ prefix: `accounting:${code}:` })).values()].filter(v => v?.kind);
   assert.equal(ledger.filter(e => e.kind === 'cash_out').reduce((s, e) => s + e.amount, 0), 2000);
   const archive = await storage.get(`session:${code}`);
-  assert.equal(archive.players[0].buyins, 2000); assert.equal(archive.players[0].cashout, 2000);
+  assert.equal(archive.players[0].buyins, 1000); assert.equal(archive.players[0].cashout, 1000);
 });
 test('stand-up observer has no opponent hole cards and zero chips still releases a seat', () => {
   const r = fixture(); command(r, ids[0], { type: 'stand_up' }, 11000);
@@ -81,6 +86,8 @@ test('stand-up observer has no opponent hole cards and zero chips still releases
   const busted = fixture(); busted.players[0].stack = 0; busted.players[1].stack = 2000;
   command(busted, ids[0], { type: 'stand_up' }, 11000);
   assert.equal(busted.players[0].left, true); assert.equal(busted.players[0].cashout, 0);
+  command(busted, ids[0], { type: 'join', buyin: 500 });
+  assert.equal(view(busted, ids[0]).players[0].buyins, 1500);
 });
 
 test('another player sitting out during payouts cannot flush a pending departure early', () => {
@@ -259,7 +266,7 @@ test('a seated non-host can deal the first hand while observers and later manual
   assert.throws(() => command(room, ids[1], { type: 'deal' }, room.payoutFinishedAt), /host/);
 });
 
-test('buy-ins and reloads are capped per transaction, including legacy rooms', () => {
+test('the cap applies to fresh chips, never to a returning stack, including legacy rooms', () => {
   const room = fixture();
   room.settings.maxBuyin = 100000000;
   assert.throws(() => command(room, ids[2], { type: 'join', name: 'Charlie', buyin: 1001 }), /Starting chips/);
@@ -267,10 +274,48 @@ test('buy-ins and reloads are capped per transaction, including legacy rooms', (
   for (let i = 0; i < 2; i++) command(room, ids[0], { type: 'rebuy', amount: 1000 });
   assert.equal(room.players[0].stack, 3000);
   command(room, ids[0], { type: 'stand_up' });
-  assert.equal(view(room, ids[0]).players[0].reentryBuyin, 1000);
-  command(room, ids[0], { type: 'join', buyin: 1000 });
-  assert.equal(room.players[0].stack, 1000);
+  assert.equal(view(room, ids[0]).players[0].reentryBuyin, 3000);
+  command(room, ids[0], { type: 'join' });
+  assert.equal(room.players[0].stack, 3000);
   assert.equal(room.players[0].cashout, 3000);
+  assert.equal(view(room, ids[0]).players[0].buyins, 3000);
+});
+
+test('same-game returns preserve winnings, count only fresh chips and use the latest cash-out', () => {
+  const room = newRoom('ABC234', ids[0], { name: 'Alice', bb: 50, buyin: 2500 });
+  command(room, ids[1], { type: 'join', name: 'Bob', buyin: 5000 });
+  room.players[0].stack = 7350;
+  room.players[1].stack = 150;
+  const balances = () => {
+    const { buyins, stack, cashout, net } = view(room, ids[1]).players[0];
+    return [buyins, stack, cashout, net];
+  };
+  command(room, ids[0], { type: 'stand_up' });
+  assert.deepEqual(balances(), [2500, 0, 7350, 4850]);
+  assert.equal(view(room, ids[0]).players[0].reentryBuyin, 7350);
+  for (const buyin of [5000, 7349, 7351]) {
+    assert.throws(() => command(room, ids[0], { type: 'join', seat: 5, buyin }), /exactly 7350/);
+  }
+  command(room, ids[0], { type: 'join', seat: 5, buyin: 7350 });
+  assert.deepEqual(balances(), [2500, 7350, 0, 4850]);
+  command(room, ids[0], { type: 'rebuy', amount: 500 });
+  command(room, ids[0], { type: 'stand_up' });
+  assert.deepEqual(balances(), [3000, 0, 7850, 4850]);
+  command(room, ids[0], { type: 'join', seat: 0, buyin: 7850 });
+  assert.deepEqual(balances(), [3000, 7850, 0, 4850]);
+  command(room, ids[0], { type: 'end' });
+  assert.deepEqual(balances(), [3000, 0, 7850, 4850]);
+});
+
+test('a positive short stack must return intact even below the normal minimum', () => {
+  const room = fixture();
+  room.players[0].stack = 7;
+  room.players[1].stack = 1993;
+  command(room, ids[0], { type: 'stand_up' });
+  assert.throws(() => command(room, ids[0], { type: 'join', buyin: 20 }), /exactly 7/);
+  command(room, ids[0], { type: 'join', buyin: 7 });
+  const player = view(room, ids[0]).players[0];
+  assert.deepEqual([player.buyins, player.stack, player.cashout, player.net], [1000, 7, 0, -993]);
 });
 
 for (const game of ['NLH', 'PLO4', 'PLO5']) test(`${game}: force preserves a live hand, attribution and balances until explicit resume`, () => {
